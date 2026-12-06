@@ -1,0 +1,16 @@
+{
+  "name": "realtime-collaborative-task-board",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Production-oriented Real-Time Collaborative Task Board (MERN + Socket.IO + Neumorphic UI)",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "test:server": "npm --prefix server test",
+    "test:client": "npm --prefix client test",
+    "test": "npm --prefix server test && npm --prefix client test",
+    "lint": "npm --prefix server run lint && npm --prefix client run lint"
+  }
+}
