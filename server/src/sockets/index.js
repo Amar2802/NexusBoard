@@ -7,6 +7,43 @@ import Board from '../models/Board.js';
 import Workspace from '../models/Workspace.js';
 import { setIO } from './emitter.js';
 
+const boardPresence = new Map();
+
+function getRoomUsers(boardId) {
+  const roomMap = boardPresence.get(boardId);
+  if (!roomMap) return [];
+  const uniqueUsers = new Map();
+  for (const user of roomMap.values()) {
+    uniqueUsers.set(user._id.toString(), {
+      _id: user._id.toString(),
+      name: user.name,
+      avatarColor: user.avatarColor,
+    });
+  }
+  return Array.from(uniqueUsers.values());
+}
+
+function addSocketToBoardPresence(boardId, socketId, user) {
+  if (!boardPresence.has(boardId)) {
+    boardPresence.set(boardId, new Map());
+  }
+  boardPresence.get(boardId).set(socketId, user);
+}
+
+function removeSocketFromBoardPresence(io, boardId, socketId) {
+  const roomMap = boardPresence.get(boardId);
+  if (!roomMap) return;
+  if (roomMap.delete(socketId)) {
+    if (roomMap.size === 0) {
+      boardPresence.delete(boardId);
+    }
+    io.to(`board:${boardId}`).emit('board:presence', {
+      boardId,
+      users: getRoomUsers(boardId),
+    });
+  }
+}
+
 export function initSocketIO(httpServer) {
   const io = new Server(httpServer, {
     cors: {
@@ -44,6 +81,8 @@ export function initSocketIO(httpServer) {
   });
 
   io.on('connection', (socket) => {
+    socket.joinedBoards = new Set();
+
     socket.on('board:join', async (boardId, callback) => {
       try {
         if (!boardId || !mongoose.Types.ObjectId.isValid(boardId)) {
@@ -69,11 +108,17 @@ export function initSocketIO(httpServer) {
           return;
         }
 
-        const room = `board:${board._id.toString()}`;
+        const idStr = board._id.toString();
+        const room = `board:${idStr}`;
         await socket.join(room);
+        socket.joinedBoards.add(idStr);
+
+        addSocketToBoardPresence(idStr, socket.id, socket.user);
+        const users = getRoomUsers(idStr);
+        io.to(room).emit('board:presence', { boardId: idStr, users });
 
         if (typeof callback === 'function') {
-          callback({ ok: true, room });
+          callback({ ok: true, room, users });
         }
       } catch {
         if (typeof callback === 'function') {
@@ -84,14 +129,36 @@ export function initSocketIO(httpServer) {
 
     socket.on('board:leave', async (boardId, callback) => {
       if (boardId && mongoose.Types.ObjectId.isValid(boardId)) {
-        await socket.leave(`board:${boardId}`);
+        const idStr = boardId.toString();
+        await socket.leave(`board:${idStr}`);
+        socket.joinedBoards.delete(idStr);
+        removeSocketFromBoardPresence(io, idStr, socket.id);
       }
       if (typeof callback === 'function') {
         callback({ ok: true });
       }
     });
 
-    socket.on('disconnect', () => {});
+    socket.on('task:typing', ({ boardId, taskId, isTyping }) => {
+      if (!boardId || !taskId) return;
+      const idStr = boardId.toString();
+      if (!socket.joinedBoards.has(idStr)) return;
+      socket.to(`board:${idStr}`).emit('task:typing', {
+        taskId,
+        user: {
+          _id: socket.user._id.toString(),
+          name: socket.user.name,
+        },
+        isTyping: Boolean(isTyping),
+      });
+    });
+
+    socket.on('disconnect', () => {
+      for (const boardId of socket.joinedBoards) {
+        removeSocketFromBoardPresence(io, boardId, socket.id);
+      }
+      socket.joinedBoards.clear();
+    });
   });
 
   setIO(io);

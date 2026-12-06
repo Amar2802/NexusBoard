@@ -63,6 +63,22 @@ const taskSchema = new mongoose.Schema(
         message: 'Up to 10 labels allowed, each 1-30 characters',
       },
     },
+    subtasks: {
+      type: [
+        new mongoose.Schema(
+          {
+            title: { type: String, required: true, trim: true, maxlength: 150 },
+            completed: { type: Boolean, default: false },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
+      validate: {
+        validator: (arr) => arr.length <= 30,
+        message: 'Maximum 30 subtasks allowed per task',
+      },
+    },
     version: {
       type: Number,
       default: 1,

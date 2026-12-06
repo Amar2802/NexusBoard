@@ -80,6 +80,18 @@ export function Navbar({ onOpenMobile, recentActivityCount = 0 }) {
           />
         </form>
 
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent('command-palette:open'))}
+          className="hidden lg:inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl neu-raised-sm text-[11px] font-medium text-text-secondary hover:text-text-primary cursor-pointer"
+          title="Open Command Palette"
+        >
+          <span>Quick Jump</span>
+          <kbd className="px-1.5 py-0.5 rounded bg-bg-secondary border border-border text-[10px]">
+            Ctrl+K
+          </kbd>
+        </button>
+
         <IconButton
           label="Recent activity"
           onClick={() => navigate('/dashboard')}

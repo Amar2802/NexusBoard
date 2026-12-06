@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Trash2, Send, Clock, User as UserIcon } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Trash2, Send, Clock, User as UserIcon, Plus, CheckSquare } from 'lucide-react';
 import api, { getApiErrorMessage } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
+import { getSocket } from '../../socket/socketClient';
 import { Modal } from '../common/Modal';
 import { Input, Select, Textarea } from '../common/FormControls';
 import { Button, IconButton } from '../common/Button';
@@ -18,6 +19,7 @@ export function TaskModal({
   onSaved,
   onDeleted,
   incomingComment = null,
+  typingUsers = [],
 }) {
   const { addToast } = useToast();
   const isEditing = Boolean(initialTask?._id);
@@ -29,11 +31,14 @@ export function TaskModal({
   const [assignee, setAssignee] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [labelsInput, setLabelsInput] = useState('');
+  const [subtasks, setSubtasks] = useState([]);
+  const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
 
   const [comments, setComments] = useState([]);
   const [commentText, setCommentText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const typingTimeoutRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -47,6 +52,8 @@ export function TaskModal({
         initialTask.dueDate ? new Date(initialTask.dueDate).toISOString().slice(0, 10) : ''
       );
       setLabelsInput((initialTask.labels || []).join(', '));
+      setSubtasks(initialTask.subtasks || []);
+      setNewSubtaskTitle('');
 
       api
         .get(`/tasks/${initialTask._id}`)
@@ -60,6 +67,8 @@ export function TaskModal({
       setAssignee('');
       setDueDate('');
       setLabelsInput('');
+      setSubtasks([]);
+      setNewSubtaskTitle('');
       setComments([]);
     }
   }, [isOpen, initialTask, defaultStatus]);
@@ -101,6 +110,7 @@ export function TaskModal({
           assignee: assignee || null,
           dueDate: dueDate ? new Date(dueDate).toISOString() : null,
           labels,
+          subtasks,
         });
         onSaved?.(res.data.data.task, true);
         addToast({ title: 'Task updated', type: 'success' });
@@ -114,6 +124,7 @@ export function TaskModal({
           assignee: assignee || null,
           dueDate: dueDate ? new Date(dueDate).toISOString() : null,
           labels,
+          subtasks,
         });
         onSaved?.(res.data.data.task, false);
         addToast({ title: 'Task created', type: 'success' });
@@ -239,6 +250,80 @@ export function TaskModal({
           onChange={(e) => setLabelsInput(e.target.value)}
         />
 
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-text-secondary inline-flex items-center gap-1.5">
+              <CheckSquare className="w-3.5 h-3.5" />
+              Checklist ({subtasks.filter((s) => s.completed).length}/{subtasks.length})
+            </span>
+          </div>
+          {subtasks.length > 0 && (
+            <div className="space-y-1.5">
+              {subtasks.map((st, idx) => (
+                <div
+                  key={st._id || `new-${idx}`}
+                  className="neu-inset rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <label className="flex items-center gap-2.5 text-xs text-text-primary cursor-pointer flex-1 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(st.completed)}
+                      onChange={() =>
+                        setSubtasks((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, completed: !item.completed } : item
+                          )
+                        )
+                      }
+                      className="accent-accent rounded"
+                    />
+                    <span className={st.completed ? 'line-through text-text-secondary truncate' : 'truncate'}>
+                      {st.title}
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    aria-label="Remove subtask"
+                    onClick={() => setSubtasks((prev) => prev.filter((_, i) => i !== idx))}
+                    className="text-text-secondary hover:text-danger text-xs px-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              placeholder="Add checklist item..."
+              value={newSubtaskTitle}
+              onChange={(e) => setNewSubtaskTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (!newSubtaskTitle.trim()) return;
+                  setSubtasks((prev) => [...prev, { title: newSubtaskTitle.trim(), completed: false }]);
+                  setNewSubtaskTitle('');
+                }
+              }}
+              className="neu-inset flex-1 px-3 py-1.5 text-xs rounded-xl text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                if (!newSubtaskTitle.trim()) return;
+                setSubtasks((prev) => [...prev, { title: newSubtaskTitle.trim(), completed: false }]);
+                setNewSubtaskTitle('');
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add
+            </Button>
+          </div>
+        </div>
+
         {isEditing && (
           <InsetCard className="p-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-secondary">
             <span className="inline-flex items-center gap-1.5">
@@ -309,12 +394,29 @@ export function TaskModal({
             )}
           </div>
 
+          {typingUsers.length > 0 && (
+            <p className="text-[11px] text-accent italic">
+              {typingUsers.map((u) => u.name).join(', ')}{' '}
+              {typingUsers.length === 1 ? 'is' : 'are'} typing a comment...
+            </p>
+          )}
+
           <form onSubmit={handleAddComment} className="flex items-center gap-2">
             <input
               type="text"
               placeholder="Write a comment..."
               value={commentText}
-              onChange={(e) => setCommentText(e.target.value)}
+              onChange={(e) => {
+                setCommentText(e.target.value);
+                const sock = getSocket();
+                if (sock && initialTask?._id) {
+                  sock.emit('task:typing', { boardId, taskId: initialTask._id, isTyping: true });
+                  clearTimeout(typingTimeoutRef.current);
+                  typingTimeoutRef.current = setTimeout(() => {
+                    sock.emit('task:typing', { boardId, taskId: initialTask._id, isTyping: false });
+                  }, 1500);
+                }
+              }}
               className="neu-inset flex-1 px-3.5 py-2 text-xs rounded-xl text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
             />
             <Button type="submit" size="sm" loading={commentSubmitting}>

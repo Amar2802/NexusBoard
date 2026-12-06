@@ -84,11 +84,13 @@ describe('Socket.IO Real-Time Collaboration & Security', () => {
     const outsiderSocket = await connectSocket(outsider.token);
 
     try {
-      // Member joins board room
+      // Member joins board room and receives presence
       const joinMember = await new Promise((resolve) => {
         memberSocket.emit('board:join', boardId, resolve);
       });
       expect(joinMember.ok).toBe(true);
+      expect(joinMember.users).toHaveLength(1);
+      expect(joinMember.users[0]._id).toBe(member.user._id);
 
       // Outsider is rejected from joining board room
       const joinOutsider = await new Promise((resolve) => {
@@ -120,8 +122,18 @@ describe('Socket.IO Real-Time Collaboration & Security', () => {
       // Verify reconnection & second connected user both receive task:deleted
       const ownerSocket = await connectSocket(owner.token);
       try {
+        const presenceOnMember = new Promise((resolve) => memberSocket.once('board:presence', resolve));
         await new Promise((resolve) => ownerSocket.emit('board:join', boardId, resolve));
+        const presencePayload = await presenceOnMember;
+        expect(presencePayload.users).toHaveLength(2);
+
         const taskId = createRes.body.data.task._id;
+
+        const typingPromise = new Promise((resolve) => ownerSocket.once('task:typing', resolve));
+        memberSocket.emit('task:typing', { boardId, taskId, isTyping: true });
+        const typingEvent = await typingPromise;
+        expect(typingEvent.isTyping).toBe(true);
+        expect(typingEvent.user._id).toBe(member.user._id);
 
         const memberDelPromise = new Promise((resolve) => memberSocket.once('task:deleted', resolve));
         const ownerDelPromise = new Promise((resolve) => ownerSocket.once('task:deleted', resolve));

@@ -118,6 +118,7 @@ export async function createTask(board, workspace, actorId, data) {
     createdBy: actorId,
     dueDate: data.dueDate ? new Date(data.dueDate) : null,
     labels: data.labels || [],
+    subtasks: data.subtasks || [],
   });
 
   await Board.updateOne({ _id: board._id }, { $set: { updatedAt: new Date() } });
@@ -186,6 +187,7 @@ export async function updateTask(taskId, userId, updates) {
     task.dueDate = updates.dueDate ? new Date(updates.dueDate) : null;
   }
   if (updates.labels !== undefined) task.labels = updates.labels;
+  if (updates.subtasks !== undefined) task.subtasks = updates.subtasks;
 
   if (updates.status !== undefined && updates.status !== prevStatus) {
     const lastInTarget = await Task.findOne({ board: task.board, status: updates.status })
@@ -259,32 +261,51 @@ export async function moveTask(taskId, userId, { status: targetStatus, position:
     .lean();
 
   const clampedIndex = Math.max(0, Math.min(targetIndex, targetColumnTasks.length));
-  targetColumnTasks.splice(clampedIndex, 0, { _id: task._id });
+  const prevTask = clampedIndex > 0 ? targetColumnTasks[clampedIndex - 1] : null;
+  const nextTask = clampedIndex < targetColumnTasks.length ? targetColumnTasks[clampedIndex] : null;
 
-  const bulkOps = targetColumnTasks.map((item, idx) => {
-    const isMovedTask = item._id.toString() === task._id.toString();
-    const update = {
-      position: (idx + 1) * 1000,
-    };
-    if (isMovedTask) {
-      update.status = targetStatus;
+  const prevPos = prevTask ? prevTask.position : 0;
+  const nextPos = nextTask ? nextTask.position : prevPos + 2000;
+  const gap = nextPos - prevPos;
+
+  let columnPositions = [];
+
+  // Use O(1) midpoint positioning when gap is healthy; rebalance column only when gap collapses
+  if (gap >= 0.001 && prevPos >= 0) {
+    const newPosition = prevTask && nextTask
+      ? (prevPos + nextPos) / 2
+      : nextTask
+      ? nextPos / 2
+      : prevPos + 1000;
+
+    await Task.updateOne(
+      { _id: task._id },
+      { $set: { status: targetStatus, position: newPosition }, $inc: { version: 1 } }
+    );
+
+    targetColumnTasks.splice(clampedIndex, 0, { _id: task._id, position: newPosition });
+    columnPositions = [{ _id: task._id.toString(), position: newPosition }];
+  } else {
+    targetColumnTasks.splice(clampedIndex, 0, { _id: task._id });
+    const bulkOps = targetColumnTasks.map((item, idx) => {
+      const pos = (idx + 1) * 1000;
+      const isMovedTask = item._id.toString() === task._id.toString();
       return {
         updateOne: {
           filter: { _id: item._id },
-          update: { $set: update, $inc: { version: 1 } },
+          update: isMovedTask
+            ? { $set: { status: targetStatus, position: pos }, $inc: { version: 1 } }
+            : { $set: { position: pos } },
         },
       };
+    });
+    if (bulkOps.length > 0) {
+      await Task.bulkWrite(bulkOps);
     }
-    return {
-      updateOne: {
-        filter: { _id: item._id },
-        update: { $set: update },
-      },
-    };
-  });
-
-  if (bulkOps.length > 0) {
-    await Task.bulkWrite(bulkOps);
+    columnPositions = targetColumnTasks.map((t, idx) => ({
+      _id: t._id.toString(),
+      position: (idx + 1) * 1000,
+    }));
   }
 
   await Board.updateOne({ _id: task.board }, { $set: { updatedAt: new Date() } });
@@ -307,10 +328,6 @@ export async function moveTask(taskId, userId, { status: targetStatus, position:
   });
 
   const populated = await populateTaskQuery(Task.findById(task._id)).lean();
-  const columnPositions = targetColumnTasks.map((t, idx) => ({
-    _id: t._id.toString(),
-    position: (idx + 1) * 1000,
-  }));
 
   emitBoardEvent(task.board, 'task:moved', {
     task: populated,

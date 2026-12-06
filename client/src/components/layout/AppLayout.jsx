@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Navbar } from './Navbar';
+import { CommandPalette } from '../common/CommandPalette';
 import api from '../../services/api';
 
 export function AppLayout() {
@@ -45,6 +46,7 @@ export function AppLayout() {
           <Outlet />
         </main>
       </div>
+      <CommandPalette recentBoards={recentBoards} />
     </div>
   );
 }

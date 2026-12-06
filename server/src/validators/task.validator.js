@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { objectIdSchema } from './common.js';
 
+const subtaskSchema = z.object({
+  _id: objectIdSchema.optional(),
+  title: z.string().trim().min(1, 'Subtask title cannot be empty').max(150),
+  completed: z.boolean().default(false),
+});
+
 export const createTaskSchema = z.object({
   boardId: objectIdSchema,
   title: z
@@ -23,6 +29,7 @@ export const createTaskSchema = z.object({
     .max(10, 'Maximum 10 labels allowed')
     .optional()
     .default([]),
+  subtasks: z.array(subtaskSchema).max(30, 'Maximum 30 subtasks allowed').optional().default([]),
 });
 
 export const updateTaskSchema = z.object({
@@ -41,6 +48,7 @@ export const updateTaskSchema = z.object({
     .array(z.string().trim().min(1).max(30))
     .max(10, 'Maximum 10 labels allowed')
     .optional(),
+  subtasks: z.array(subtaskSchema).max(30, 'Maximum 30 subtasks allowed').optional(),
   expectedVersion: z.number().int().positive().optional(),
 });
 

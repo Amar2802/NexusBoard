@@ -19,10 +19,9 @@ import { TaskCard } from '../components/tasks/TaskCard';
 import { TaskModal } from '../components/tasks/TaskModal';
 import { RaisedCard } from '../components/common/Card';
 import { Button, IconButton } from '../components/common/Button';
-import { Select } from '../components/common/FormControls';
-import { Skeleton } from '../components/common/Feedback';
+import { Select, Input, Textarea } from '../components/common/FormControls';
+import { Avatar, Skeleton, Tooltip } from '../components/common/Feedback';
 import { Modal } from '../components/common/Modal';
-import { Input, Textarea } from '../components/common/FormControls';
 
 const DEFAULT_COLUMNS = [
   { id: 'todo', title: 'To Do' },
@@ -41,6 +40,8 @@ export default function BoardPage() {
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [socketConnected, setSocketConnected] = useState(false);
+  const [onlineUsers, setOnlineUsers] = useState([]);
+  const [typingByTask, setTypingByTask] = useState({});
 
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
@@ -95,6 +96,7 @@ export default function BoardPage() {
     const joinRoom = () => {
       socket.emit('board:join', boardId, (ack) => {
         setSocketConnected(Boolean(ack?.ok));
+        if (ack?.users) setOnlineUsers(ack.users);
       });
     };
 
@@ -168,6 +170,23 @@ export default function BoardPage() {
       navigate('/workspaces');
     };
 
+    const onBoardPresence = (payload) => {
+      if (payload.boardId === boardId) {
+        setOnlineUsers(payload.users || []);
+      }
+    };
+
+    const onTaskTyping = (payload) => {
+      setTypingByTask((prev) => {
+        const current = prev[payload.taskId] || [];
+        const filtered = current.filter((u) => u._id !== payload.user._id);
+        return {
+          ...prev,
+          [payload.taskId]: payload.isTyping ? [...filtered, payload.user] : filtered,
+        };
+      });
+    };
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('task:created', onTaskCreated);
@@ -177,6 +196,8 @@ export default function BoardPage() {
     socket.on('task:commented', onTaskCommented);
     socket.on('board:updated', onBoardUpdated);
     socket.on('board:deleted', onBoardDeleted);
+    socket.on('board:presence', onBoardPresence);
+    socket.on('task:typing', onTaskTyping);
 
     return () => {
       socket.emit('board:leave', boardId);
@@ -189,6 +210,8 @@ export default function BoardPage() {
       socket.off('task:commented', onTaskCommented);
       socket.off('board:updated', onBoardUpdated);
       socket.off('board:deleted', onBoardDeleted);
+      socket.off('board:presence', onBoardPresence);
+      socket.off('task:typing', onTaskTyping);
     };
   }, [boardId, fetchBoardAndTasks, addToast, navigate]);
 
@@ -361,6 +384,22 @@ export default function BoardPage() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {onlineUsers.length > 0 && (
+            <div className="flex items-center -space-x-1.5 mr-1" aria-label="Online members">
+              {onlineUsers.slice(0, 4).map((u) => (
+                <Tooltip key={u._id} text={`${u.name} (online)`}>
+                  <div className="ring-2 ring-surface rounded-full">
+                    <Avatar user={u} size="sm" />
+                  </div>
+                </Tooltip>
+              ))}
+              {onlineUsers.length > 4 && (
+                <span className="text-[11px] font-semibold text-text-secondary pl-2.5">
+                  +{onlineUsers.length - 4}
+                </span>
+              )}
+            </div>
+          )}
           <IconButton label="Rename board" onClick={() => setRenameModalOpen(true)}>
             <Edit3 className="w-4 h-4" />
           </IconButton>
@@ -488,6 +527,7 @@ export default function BoardPage() {
         initialTask={selectedTask}
         defaultStatus={defaultStatus}
         incomingComment={incomingComment}
+        typingUsers={selectedTask ? typingByTask[selectedTask._id] || [] : []}
         onSaved={(saved, wasEdit) => {
           setTasks((prev) => {
             if (wasEdit) return prev.map((t) => (t._id === saved._id ? saved : t));

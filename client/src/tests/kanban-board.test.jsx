@@ -80,6 +80,10 @@ describe('Kanban BoardPage & Real-Time Socket Events', () => {
                   priority: 'high',
                   position: 1000,
                   labels: ['db'],
+                  subtasks: [
+                    { _id: 's1', title: 'Add index', completed: true },
+                    { _id: 's2', title: 'Verify explain plan', completed: false },
+                  ],
                 },
                 {
                   _id: 't2',
@@ -118,6 +122,7 @@ describe('Kanban BoardPage & Real-Time Socket Events', () => {
     });
 
     expect(screen.getByText('Setup MongoDB Indexes')).toBeInTheDocument();
+    expect(screen.getByText('1/2')).toBeInTheDocument();
     expect(screen.getByText('Design Neumorphic Cards')).toBeInTheDocument();
 
     // Filter by search

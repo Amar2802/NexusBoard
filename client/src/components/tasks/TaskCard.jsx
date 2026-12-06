@@ -1,6 +1,6 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Calendar, GripVertical } from 'lucide-react';
+import { Calendar, GripVertical, CheckSquare } from 'lucide-react';
 import { PriorityBadge } from '../common/Badge';
 import { Avatar } from '../common/Feedback';
 
@@ -28,6 +28,8 @@ export function TaskCard({ task, onClick, isOverlay = false }) {
 
   const isOverdue =
     task.dueDate && task.status !== 'done' && new Date(task.dueDate) < new Date();
+  const subtasks = task.subtasks || [];
+  const completedSubtasks = subtasks.filter((s) => s.completed).length;
 
   return (
     <div
@@ -73,7 +75,7 @@ export function TaskCard({ task, onClick, isOverlay = false }) {
       )}
 
       <div className="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-border/70">
-        <div className="flex items-center gap-1.5 text-[11px]">
+        <div className="flex items-center gap-2.5 text-[11px]">
           {task.dueDate ? (
             <span
               className={`inline-flex items-center gap-1 font-medium ${
@@ -85,6 +87,16 @@ export function TaskCard({ task, onClick, isOverlay = false }) {
             </span>
           ) : (
             <span className="text-text-secondary/60">No due date</span>
+          )}
+          {subtasks.length > 0 && (
+            <span
+              className={`inline-flex items-center gap-1 font-medium ${
+                completedSubtasks === subtasks.length ? 'text-success' : 'text-text-secondary'
+              }`}
+            >
+              <CheckSquare className="w-3 h-3" />
+              {completedSubtasks}/{subtasks.length}
+            </span>
           )}
         </div>
 

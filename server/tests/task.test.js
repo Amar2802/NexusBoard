@@ -66,9 +66,15 @@ describe('Task CRUD, Filtering, Ordering & Comments API', () => {
         status: 'todo',
         assignee: member.user._id,
         labels: ['backend', 'security'],
+        subtasks: [
+          { title: 'Write Zod schema', completed: true },
+          { title: 'Add unit tests', completed: false },
+        ],
       });
     expect(t1Res.status).toBe(201);
     const t1 = t1Res.body.data.task;
+    expect(t1.subtasks).toHaveLength(2);
+    expect(t1.subtasks[0].completed).toBe(true);
 
     const t2Res = await request(app)
       .post('/api/tasks')
