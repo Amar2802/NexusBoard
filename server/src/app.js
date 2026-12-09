@@ -9,6 +9,7 @@ import authRoutes from './routes/auth.routes.js';
 import workspaceRoutes from './routes/workspace.routes.js';
 import boardRoutes from './routes/board.routes.js';
 import taskRoutes from './routes/task.routes.js';
+import notificationRoutes from './routes/notification.routes.js';
 
 export function createApp() {
   const app = express();
@@ -54,6 +55,7 @@ export function createApp() {
   app.use('/api/workspaces', workspaceRoutes);
   app.use('/api/boards', boardRoutes);
   app.use('/api/tasks', taskRoutes);
+  app.use('/api/notifications', notificationRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

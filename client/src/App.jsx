@@ -5,6 +5,7 @@ import { ToastProvider } from './context/ToastContext';
 import { AuthProvider } from './context/AuthContext';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
 import { AppLayout } from './components/layout/AppLayout';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { Skeleton } from './components/common/Feedback';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
@@ -16,6 +17,7 @@ const WorkspaceDetailPage = lazy(() => import('./pages/WorkspaceDetailPage'));
 const BoardPage = lazy(() => import('./pages/BoardPage'));
 const MyTasksPage = lazy(() => import('./pages/MyTasksPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const InviteAcceptPage = lazy(() => import('./pages/InviteAcceptPage'));
 
 function PageFallback() {
   return (
@@ -28,33 +30,36 @@ function PageFallback() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <ToastProvider>
-        <AuthProvider>
-          <BrowserRouter>
-            <Suspense fallback={<PageFallback />}>
-              <Routes>
-                <Route path="/login" element={<LoginPage />} />
-                <Route path="/register" element={<RegisterPage />} />
-                <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+    <ErrorBoundary>
+      <ThemeProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <BrowserRouter>
+              <Suspense fallback={<PageFallback />}>
+                <Routes>
+                  <Route path="/login" element={<LoginPage />} />
+                  <Route path="/register" element={<RegisterPage />} />
+                  <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
-                <Route element={<ProtectedRoute />}>
-                  <Route element={<AppLayout />}>
-                    <Route path="/dashboard" element={<DashboardPage />} />
-                    <Route path="/workspaces" element={<WorkspacesPage />} />
-                    <Route path="/workspaces/:workspaceId" element={<WorkspaceDetailPage />} />
-                    <Route path="/boards/:boardId" element={<BoardPage />} />
-                    <Route path="/my-tasks" element={<MyTasksPage />} />
-                    <Route path="/settings" element={<SettingsPage />} />
+                  <Route element={<ProtectedRoute />}>
+                    <Route element={<AppLayout />}>
+                      <Route path="/dashboard" element={<DashboardPage />} />
+                      <Route path="/workspaces" element={<WorkspacesPage />} />
+                      <Route path="/workspaces/:workspaceId" element={<WorkspaceDetailPage />} />
+                      <Route path="/boards/:boardId" element={<BoardPage />} />
+                      <Route path="/my-tasks" element={<MyTasksPage />} />
+                      <Route path="/settings" element={<SettingsPage />} />
+                      <Route path="/invite/:token" element={<InviteAcceptPage />} />
+                    </Route>
                   </Route>
-                </Route>
 
-                <Route path="*" element={<Navigate to="/dashboard" replace />} />
-              </Routes>
-            </Suspense>
-          </BrowserRouter>
-        </AuthProvider>
-      </ToastProvider>
-    </ThemeProvider>
+                  <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                </Routes>
+              </Suspense>
+            </BrowserRouter>
+          </AuthProvider>
+        </ToastProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   );
 }

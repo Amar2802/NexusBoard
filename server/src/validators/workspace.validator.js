@@ -35,11 +35,16 @@ export const updateWorkspaceSchema = z
 
 export const addMemberSchema = z.object({
   email: z.string().trim().email('Please provide a valid member email').toLowerCase(),
-  role: z.enum(['admin', 'member']).default('member'),
+  role: z.enum(['admin', 'member', 'viewer']).default('member'),
 });
 
 export const updateMemberRoleSchema = z.object({
-  role: z.enum(['admin', 'member']),
+  role: z.enum(['admin', 'member', 'viewer']),
+});
+
+export const createInviteSchema = z.object({
+  role: z.enum(['admin', 'member', 'viewer']).default('member'),
+  expiresInHours: z.coerce.number().int().min(1).max(168).default(72),
 });
 
 export const workspaceIdParamSchema = z.object({

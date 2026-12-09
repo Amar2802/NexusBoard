@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Trash2, Send, Clock, User as UserIcon, Plus, CheckSquare } from 'lucide-react';
+import { Trash2, Send, Clock, User as UserIcon, Plus, CheckSquare, Archive, ArchiveRestore, History } from 'lucide-react';
 import api, { getApiErrorMessage } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import { getSocket } from '../../socket/socketClient';
@@ -20,6 +20,10 @@ export function TaskModal({
   onDeleted,
   incomingComment = null,
   typingUsers = [],
+  editingUsers = [],
+  readOnly = false,
+  columns = [],
+  onOfflineQueued,
 }) {
   const { addToast } = useToast();
   const isEditing = Boolean(initialTask?._id);
@@ -35,6 +39,8 @@ export function TaskModal({
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
 
   const [comments, setComments] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [showHistory, setShowHistory] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [commentSubmitting, setCommentSubmitting] = useState(false);
@@ -57,8 +63,24 @@ export function TaskModal({
 
       api
         .get(`/tasks/${initialTask._id}`)
-        .then((res) => setComments(res.data.data.comments || []))
-        .catch(() => setComments([]));
+        .then((res) => {
+          setComments(res.data.data.comments || []);
+          setHistory(res.data.data.history || []);
+        })
+        .catch(() => {
+          setComments([]);
+          setHistory([]);
+        });
+
+      const sock = getSocket();
+      if (sock && !readOnly) {
+        sock.emit('task:editing', { boardId, taskId: initialTask._id, isEditing: true });
+      }
+      return () => {
+        if (sock && !readOnly) {
+          sock.emit('task:editing', { boardId, taskId: initialTask._id, isEditing: false });
+        }
+      };
     } else {
       setTitle('');
       setDescription('');
@@ -70,8 +92,9 @@ export function TaskModal({
       setSubtasks([]);
       setNewSubtaskTitle('');
       setComments([]);
+      setHistory([]);
     }
-  }, [isOpen, initialTask, defaultStatus]);
+  }, [isOpen, initialTask, defaultStatus, boardId, readOnly]);
 
   useEffect(() => {
     if (
@@ -100,37 +123,42 @@ export function TaskModal({
       .slice(0, 10);
 
     setSubmitting(true);
+    const payload = {
+      title: title.trim(),
+      description: description.trim(),
+      status,
+      priority,
+      assignee: assignee || null,
+      dueDate: dueDate ? new Date(dueDate).toISOString() : null,
+      labels,
+      subtasks,
+    };
+
     try {
       if (isEditing) {
         const res = await api.patch(`/tasks/${initialTask._id}`, {
-          title: title.trim(),
-          description: description.trim(),
-          status,
-          priority,
-          assignee: assignee || null,
-          dueDate: dueDate ? new Date(dueDate).toISOString() : null,
-          labels,
-          subtasks,
+          ...payload,
+          expectedVersion: initialTask.version,
         });
         onSaved?.(res.data.data.task, true);
         addToast({ title: 'Task updated', type: 'success' });
       } else {
-        const res = await api.post('/tasks', {
-          boardId,
-          title: title.trim(),
-          description: description.trim(),
-          status,
-          priority,
-          assignee: assignee || null,
-          dueDate: dueDate ? new Date(dueDate).toISOString() : null,
-          labels,
-          subtasks,
-        });
+        const res = await api.post('/tasks', { boardId, ...payload });
         onSaved?.(res.data.data.task, false);
         addToast({ title: 'Task created', type: 'success' });
       }
       onClose();
     } catch (err) {
+      if (!err.response && isEditing && onOfflineQueued) {
+        onOfflineQueued({
+          method: 'patch',
+          url: `/tasks/${initialTask._id}`,
+          data: { ...payload, expectedVersion: initialTask.version },
+          optimisticTask: { ...initialTask, ...payload },
+        });
+        onClose();
+        return;
+      }
       addToast({ title: 'Could not save task', message: getApiErrorMessage(err), type: 'error' });
     } finally {
       setSubmitting(false);
@@ -147,6 +175,24 @@ export function TaskModal({
       onClose();
     } catch (err) {
       addToast({ title: 'Delete failed', message: getApiErrorMessage(err), type: 'error' });
+    }
+  };
+
+  const handleArchiveToggle = async () => {
+    if (!initialTask?._id) return;
+    try {
+      const endpoint = initialTask.archived
+        ? `/tasks/${initialTask._id}/restore`
+        : `/tasks/${initialTask._id}/archive`;
+      const res = await api.patch(endpoint);
+      onSaved?.(res.data.data.task, true);
+      addToast({
+        title: initialTask.archived ? 'Card restored' : 'Card archived',
+        type: 'info',
+      });
+      onClose();
+    } catch (err) {
+      addToast({ title: 'Action failed', message: getApiErrorMessage(err), type: 'error' });
     }
   };
 
@@ -178,12 +224,18 @@ export function TaskModal({
       subtitle={isEditing ? `Version ${initialTask.version || 1}` : 'Add a task to this board'}
       size="lg"
     >
+      {editingUsers.length > 0 && (
+        <InsetCard className="mb-4 p-2.5 text-xs text-accent font-medium">
+          {editingUsers.map((u) => u.name).join(', ')} currently editing this card
+        </InsetCard>
+      )}
       <form onSubmit={handleSubmit} className="space-y-4">
         <Input
           label="Title"
           placeholder="e.g. Implement Socket.IO reconnection"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          disabled={readOnly}
           required
         />
 
@@ -193,6 +245,7 @@ export function TaskModal({
           rows={3}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
+          disabled={readOnly}
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -200,11 +253,16 @@ export function TaskModal({
             label="Status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            options={[
-              { value: 'todo', label: 'To Do' },
-              { value: 'in_progress', label: 'In Progress' },
-              { value: 'done', label: 'Done' },
-            ]}
+            disabled={readOnly}
+            options={
+              columns.length > 0
+                ? columns.map((c) => ({ value: c.id, label: c.title }))
+                : [
+                    { value: 'todo', label: 'To Do' },
+                    { value: 'in_progress', label: 'In Progress' },
+                    { value: 'done', label: 'Done' },
+                  ]
+            }
           />
 
           <Select
@@ -339,28 +397,72 @@ export function TaskModal({
         )}
 
         <div className="flex items-center justify-between pt-2">
-          {isEditing ? (
-            <IconButton
-              label="Delete task"
-              onClick={handleDelete}
-              className="text-danger"
-            >
-              <Trash2 className="w-4 h-4" />
-            </IconButton>
+          {isEditing && !readOnly ? (
+            <div className="flex items-center gap-1.5">
+              <IconButton
+                label="Delete task"
+                onClick={handleDelete}
+                className="text-danger"
+              >
+                <Trash2 className="w-4 h-4" />
+              </IconButton>
+              <IconButton
+                label={initialTask.archived ? 'Restore task' : 'Archive task'}
+                onClick={handleArchiveToggle}
+              >
+                {initialTask.archived ? (
+                  <ArchiveRestore className="w-4 h-4" />
+                ) : (
+                  <Archive className="w-4 h-4" />
+                )}
+              </IconButton>
+            </div>
           ) : (
             <span />
           )}
 
           <div className="flex items-center gap-2">
             <Button variant="secondary" onClick={onClose}>
-              Cancel
+              {readOnly ? 'Close' : 'Cancel'}
             </Button>
-            <Button type="submit" loading={submitting}>
-              {isEditing ? 'Save Changes' : 'Create Task'}
-            </Button>
+            {!readOnly && (
+              <Button type="submit" loading={submitting}>
+                {isEditing ? 'Save Changes' : 'Create Task'}
+              </Button>
+            )}
           </div>
         </div>
       </form>
+
+      {/* Card History Toggle */}
+      {isEditing && (
+        <div className="mt-4 pt-3 border-t border-border">
+          <button
+            type="button"
+            onClick={() => setShowHistory((h) => !h)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline"
+          >
+            <History className="w-3.5 h-3.5" />
+            {showHistory ? 'Hide Card History' : `Card History (${history.length})`}
+          </button>
+          {showHistory && (
+            <div className="mt-2.5 space-y-1.5 max-h-36 overflow-y-auto">
+              {history.length === 0 ? (
+                <p className="text-xs text-text-secondary">No history recorded yet.</p>
+              ) : (
+                history.map((h) => (
+                  <div key={h._id} className="text-[11px] flex items-center justify-between gap-2 text-text-secondary">
+                    <span className="truncate">
+                      <strong className="text-text-primary">{h.actor?.name}</strong> {h.summary}
+                    </span>
+                    <span className="shrink-0">{new Date(h.createdAt).toLocaleString()}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Comments Section (for existing tasks) */}
       {isEditing && (

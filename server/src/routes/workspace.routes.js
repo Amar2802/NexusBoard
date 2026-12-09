@@ -6,6 +6,7 @@ import { validate } from '../middleware/validate.js';
 import { paginationQuerySchema } from '../validators/common.js';
 import {
   addMemberSchema,
+  createInviteSchema,
   createWorkspaceSchema,
   updateMemberRoleSchema,
   updateWorkspaceSchema,
@@ -19,13 +20,15 @@ router.use(requireAuth);
 
 router.get('/dashboard/overview', workspaceController.getDashboard);
 
+router.post('/invites/:token/accept', workspaceController.acceptInvite);
+
 router.get('/', workspaceController.listWorkspaces);
 router.post('/', validate(createWorkspaceSchema), workspaceController.createWorkspace);
 
 router.get(
   '/:workspaceId',
   validate(workspaceIdParamSchema, 'params'),
-  requireWorkspaceMember('member'),
+  requireWorkspaceMember('viewer'),
   workspaceController.getWorkspace
 );
 
@@ -67,10 +70,18 @@ router.delete(
   workspaceController.removeMember
 );
 
+router.post(
+  '/:workspaceId/invites',
+  validate(workspaceIdParamSchema, 'params'),
+  requireWorkspaceMember('admin'),
+  validate(createInviteSchema),
+  workspaceController.createInvite
+);
+
 router.get(
   '/:workspaceId/activities',
   validate(workspaceIdParamSchema, 'params'),
-  requireWorkspaceMember('member'),
+  requireWorkspaceMember('viewer'),
   validate(paginationQuerySchema, 'query'),
   workspaceController.getActivities
 );

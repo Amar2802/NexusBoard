@@ -27,7 +27,8 @@ const taskSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['todo', 'in_progress', 'done'],
+      required: true,
+      trim: true,
       default: 'todo',
     },
     priority: {
@@ -78,6 +79,14 @@ const taskSchema = new mongoose.Schema(
         validator: (arr) => arr.length <= 30,
         message: 'Maximum 30 subtasks allowed per task',
       },
+    },
+    archived: {
+      type: Boolean,
+      default: false,
+    },
+    archivedAt: {
+      type: Date,
+      default: null,
     },
     version: {
       type: Number,

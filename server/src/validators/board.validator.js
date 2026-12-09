@@ -34,8 +34,25 @@ export const updateBoardSchema = z
     message: 'At least one field must be provided to update',
   });
 
+export const createListSchema = z.object({
+  title: z.string().trim().min(1, 'List title is required').max(60),
+});
+
+export const updateListSchema = z.object({
+  title: z.string().trim().min(1, 'List title is required').max(60),
+});
+
+export const reorderListsSchema = z.object({
+  listIds: z.array(z.string().trim().min(1)).min(1),
+});
+
 export const boardIdParamSchema = z.object({
   boardId: objectIdSchema,
+});
+
+export const boardListParamSchema = z.object({
+  boardId: objectIdSchema,
+  listId: z.string().trim().min(1),
 });
 
 export const workspaceBoardsParamSchema = z.object({

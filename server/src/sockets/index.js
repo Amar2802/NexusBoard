@@ -5,7 +5,7 @@ import env from '../config/env.js';
 import User from '../models/User.js';
 import Board from '../models/Board.js';
 import Workspace from '../models/Workspace.js';
-import { setIO } from './emitter.js';
+import { getIO, setIO } from './emitter.js';
 
 const boardPresence = new Map();
 
@@ -41,6 +41,31 @@ function removeSocketFromBoardPresence(io, boardId, socketId) {
       boardId,
       users: getRoomUsers(boardId),
     });
+  }
+}
+
+export async function revokeUserWorkspaceAccess(workspaceId, userId) {
+  const io = getIO();
+  if (!io) return;
+
+  const userIdStr = userId.toString();
+  const workspaceIdStr = workspaceId.toString();
+
+  io.to(`user:${userIdStr}`).emit('workspace:access_revoked', {
+    workspaceId: workspaceIdStr,
+  });
+
+  const boards = await Board.find({ workspace: workspaceId }).select('_id').lean();
+  const sockets = await io.in(`user:${userIdStr}`).fetchSockets();
+
+  for (const sock of sockets) {
+    for (const b of boards) {
+      const bId = b._id.toString();
+      sock.leave(`board:${bId}`);
+      sock.joinedBoards?.delete(bId);
+      sock.boardRoles?.delete(bId);
+      removeSocketFromBoardPresence(io, bId, sock.id);
+    }
   }
 }
 
@@ -82,6 +107,8 @@ export function initSocketIO(httpServer) {
 
   io.on('connection', (socket) => {
     socket.joinedBoards = new Set();
+    socket.boardRoles = new Map();
+    socket.join(`user:${socket.user._id.toString()}`);
 
     socket.on('board:join', async (boardId, callback) => {
       try {
@@ -101,7 +128,8 @@ export function initSocketIO(httpServer) {
         }
 
         const workspace = await Workspace.findById(board.workspace);
-        if (!workspace || !workspace.isMember(socket.user._id)) {
+        const role = workspace ? workspace.getMemberRole(socket.user._id) : null;
+        if (!role) {
           if (typeof callback === 'function') {
             callback({ ok: false, error: 'Forbidden: Not a workspace member' });
           }
@@ -112,13 +140,14 @@ export function initSocketIO(httpServer) {
         const room = `board:${idStr}`;
         await socket.join(room);
         socket.joinedBoards.add(idStr);
+        socket.boardRoles.set(idStr, role);
 
         addSocketToBoardPresence(idStr, socket.id, socket.user);
         const users = getRoomUsers(idStr);
         io.to(room).emit('board:presence', { boardId: idStr, users });
 
         if (typeof callback === 'function') {
-          callback({ ok: true, room, users });
+          callback({ ok: true, room, users, role });
         }
       } catch {
         if (typeof callback === 'function') {
@@ -132,6 +161,7 @@ export function initSocketIO(httpServer) {
         const idStr = boardId.toString();
         await socket.leave(`board:${idStr}`);
         socket.joinedBoards.delete(idStr);
+        socket.boardRoles.delete(idStr);
         removeSocketFromBoardPresence(io, idStr, socket.id);
       }
       if (typeof callback === 'function') {
@@ -142,7 +172,8 @@ export function initSocketIO(httpServer) {
     socket.on('task:typing', ({ boardId, taskId, isTyping }) => {
       if (!boardId || !taskId) return;
       const idStr = boardId.toString();
-      if (!socket.joinedBoards.has(idStr)) return;
+      const role = socket.boardRoles.get(idStr);
+      if (!socket.joinedBoards.has(idStr) || role === 'viewer') return;
       socket.to(`board:${idStr}`).emit('task:typing', {
         taskId,
         user: {
@@ -153,11 +184,27 @@ export function initSocketIO(httpServer) {
       });
     });
 
+    socket.on('task:editing', ({ boardId, taskId, isEditing }) => {
+      if (!boardId || !taskId) return;
+      const idStr = boardId.toString();
+      const role = socket.boardRoles.get(idStr);
+      if (!socket.joinedBoards.has(idStr) || role === 'viewer') return;
+      socket.to(`board:${idStr}`).emit('task:editing', {
+        taskId,
+        user: {
+          _id: socket.user._id.toString(),
+          name: socket.user.name,
+        },
+        isEditing: Boolean(isEditing),
+      });
+    });
+
     socket.on('disconnect', () => {
       for (const boardId of socket.joinedBoards) {
         removeSocketFromBoardPresence(io, boardId, socket.id);
       }
       socket.joinedBoards.clear();
+      socket.boardRoles.clear();
     });
   });
 

@@ -1,4 +1,6 @@
+import crypto from 'crypto';
 import Workspace from '../models/Workspace.js';
+import Invite from '../models/Invite.js';
 import Board from '../models/Board.js';
 import Task from '../models/Task.js';
 import Comment from '../models/Comment.js';
@@ -6,6 +8,7 @@ import Activity from '../models/Activity.js';
 import User from '../models/User.js';
 import { ApiError } from '../utils/ApiError.js';
 import { recordActivity } from './activity.service.js';
+import { revokeUserWorkspaceAccess } from '../sockets/index.js';
 
 export async function listUserWorkspaces(userId) {
   return Workspace.find({
@@ -69,9 +72,58 @@ export async function deleteWorkspace(workspace) {
     Comment.deleteMany({ workspace: workspaceId }),
     Board.deleteMany({ workspace: workspaceId }),
     Activity.deleteMany({ workspace: workspaceId }),
+    Invite.deleteMany({ workspace: workspaceId }),
   ]);
   await Workspace.deleteOne({ _id: workspaceId });
   return { deleted: true };
+}
+
+export async function createWorkspaceInvite(workspace, actorId, { role, expiresInHours }) {
+  const token = crypto.randomBytes(24).toString('hex');
+  const expiresAt = new Date(Date.now() + expiresInHours * 60 * 60 * 1000);
+
+  const invite = await Invite.create({
+    workspace: workspace._id,
+    createdBy: actorId,
+    token,
+    role,
+    expiresAt,
+  });
+
+  return invite.toJSON();
+}
+
+export async function acceptWorkspaceInvite(token, userId) {
+  const invite = await Invite.findOne({ token });
+  if (!invite) {
+    throw new ApiError(404, 'Invite link is invalid or has expired', 'INVALID_INVITE');
+  }
+  if (invite.expiresAt < new Date()) {
+    throw new ApiError(410, 'Invite link has expired', 'INVITE_EXPIRED');
+  }
+
+  const workspace = await Workspace.findById(invite.workspace);
+  if (!workspace) {
+    throw new ApiError(404, 'Workspace no longer exists', 'WORKSPACE_NOT_FOUND');
+  }
+
+  if (!workspace.isMember(userId)) {
+    workspace.members.push({ user: userId, role: invite.role });
+    await workspace.save();
+
+    const user = await User.findById(userId).select('name').lean();
+    await recordActivity({
+      workspace: workspace._id,
+      actor: userId,
+      action: 'workspace.member_added',
+      resourceType: 'workspace',
+      resourceId: workspace._id,
+      summary: `${user?.name || 'User'} joined via invite link as ${invite.role}`,
+      metadata: { memberId: userId, role: invite.role },
+    });
+  }
+
+  return getPopulatedWorkspace(workspace._id);
 }
 
 export async function addWorkspaceMember(workspace, actorId, { email, role }) {
@@ -155,6 +207,8 @@ export async function removeWorkspaceMember(workspace, actorId, targetMemberId) 
     summary: 'Removed a member from workspace',
     metadata: { memberId: targetMemberId },
   });
+
+  await revokeUserWorkspaceAccess(workspace._id, targetMemberId);
 
   return getPopulatedWorkspace(workspace._id);
 }

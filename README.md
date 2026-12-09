@@ -1,79 +1,52 @@
 # NexusBoard — Real-Time Collaborative Task Board
 
-A production-oriented MERN + Socket.IO collaborative task management platform featuring workspaces, role-based access control, Kanban boards with `@dnd-kit` drag-and-drop, real-time multi-user synchronization, activity history, and a persistent Light/Dark Neumorphic design system.
+A production-oriented MERN + Socket.IO collaborative task management platform built for concurrent multi-user collaboration, role-based security, offline resilience, and deterministic state convergence.
 
 ---
 
-## Architecture
+## Architecture Diagram
 
-- **Frontend (`client/`)**: React 18, Vite, JavaScript (ES Modules), Tailwind CSS with centralized CSS variables, React Router DOM, Axios, Context API, `@dnd-kit`, `socket.io-client`, Lucide React.
-- **Backend (`server/`)**: Node.js, Express 4, MongoDB + Mongoose 8, Socket.IO 4, JWT (`jsonwebtoken`), `bcryptjs`, Zod validation, Helmet, CORS, `express-rate-limit`, and NoSQL injection sanitization.
-- **Real-Time Source of Truth**: All mutations go through authenticated & authorized REST endpoints, commit to MongoDB first, and only then broadcast committed events (`eventId` + `version`) to authorized `board:<boardId>` Socket.IO rooms.
-
----
-
-## Folder Structure
-
-```
-.
-├── client/
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── board/       # KanbanColumn
-│   │   │   ├── common/      # Button, Card, Modal, Badge, FormControls, Feedback, ProtectedRoute
-│   │   │   ├── layout/      # AppLayout, Sidebar, Navbar
-│   │   │   └── tasks/       # TaskCard, TaskModal
-│   │   ├── context/         # AuthContext, ThemeContext, ToastContext
-│   │   ├── pages/           # Login, Register, ForgotPassword, Dashboard, Workspaces, WorkspaceDetail, Board, MyTasks, Settings
-│   │   ├── services/        # Centralized Axios instance & error helper
-│   │   ├── socket/          # Socket.IO client & duplicate event guard
-│   │   ├── styles/          # Centralized Light/Dark Neumorphic CSS variables
-│   │   └── tests/           # Vitest + React Testing Library suites
-├── server/
-│   ├── src/
-│   │   ├── config/          # env.js, db.js
-│   │   ├── controllers/     # auth, workspace, board, task
-│   │   ├── middleware/      # auth, authorize, validate, sanitize, errorHandler
-│   │   ├── models/          # User, Workspace, Board, Task, Comment, Activity
-│   │   ├── routes/          # auth, workspace, board, task
-│   │   ├── services/        # Business logic & MongoDB operations
-│   │   ├── sockets/         # Socket.IO JWT auth, room authorization, emitter
-│   │   ├── utils/           # ApiError, apiResponse, asyncHandler
-│   │   └── validators/      # Zod schemas
-│   └── tests/               # Vitest + Supertest + mongodb-memory-server + Socket.IO tests
-├── API.md
-├── DECISIONS.md
-├── AI_USAGE.md
-└── .env.example
+```mermaid
+flowchart LR
+  Client["React + Vite + dnd-kit + Offline Queue"] -->|REST + JWT Bearer| API["Express API + Zod + RBAC"]
+  Client <-->|WebSocket + JWT Auth| WS["Socket.IO Server (Rooms + Presence)"]
+  API -->|Atomic Writes + Version Checks| DB["MongoDB (Source of Truth)"]
+  API -->|Post-Commit Events| WS
 ```
 
 ---
 
-## Environment Variables
+## How Syncing & Conflict Handling Work
 
-Copy `.env.example` to `server/.env` (and `client/.env` if overriding Vite proxy URLs):
-
-- `PORT` (default `5000`)
-- `NODE_ENV` (`development` | `test` | `production`)
-- `MONGODB_URI` (MongoDB connection string)
-- `JWT_SECRET` (strong random secret; required in production)
-- `JWT_EXPIRES_IN` (default `7d`)
-- `CLIENT_URL` (CORS origin, e.g. `http://localhost:5173`)
-- `RATE_LIMIT_WINDOW_MS` (default `900000`)
-- `RATE_LIMIT_MAX` (default `200`)
-- `VITE_API_URL` (default `/api` via Vite proxy)
-- `VITE_SOCKET_URL` (default `/` via Vite proxy)
+1. **Server-Authoritative Sync**: Clients mutate state via authenticated REST endpoints (`POST`, `PATCH`, `DELETE`). Express validates inputs (Zod), enforces workspace role permissions (`Owner`, `Admin`, `Member`, `Viewer`), and commits to MongoDB **before** broadcasting via Socket.IO to `board:<boardId>`.
+2. **Simultaneous Card Edits**: Every card carries an integer `version`. `PATCH /api/tasks/:taskId` uses an atomic MongoDB `findOneAndUpdate({ _id, version: expectedVersion }, { $inc: { version: 1 } })` check. If two users edit the same card simultaneously, the first succeeds and the second receives `409 VERSION_CONFLICT` with the latest server task so the UI reconciles cleanly.
+3. **Concurrent Card Reordering**: `PATCH /api/tasks/:taskId/move` uses a per-board async mutex (`withBoardLock`) combined with midpoint fractional indexing (`(prevPos + nextPos) / 2`), rebalancing the column only when neighbor gaps drop below `0.001`.
+4. **Offline Queue & Reconnection**: When offline or on network failure, card edits and moves are persisted in `localStorage` (`client/src/services/offlineQueue.js`) and flushed sequentially upon reconnect. Connection state is always visible (`Online`, `Reconnecting`, `Syncing`, `Offline`), and any `409` conflict during flush notifies the user and syncs to the authoritative board state.
+5. **Live Access Revocation**: Removing a workspace member immediately emits `workspace:access_revoked` to `user:<id>` and evicts their sockets from all workspace board rooms.
 
 ---
 
-## Setup & Development
+## 50-User Concurrent Load Test Results
 
-1. Install dependencies:
+Executed via `server/scripts/load-test.js` (`$env:NODE_ENV='test'; npm --prefix server run load-test`) against `mongodb-memory-server`:
+
+- **Users simulated**: `50` concurrent Socket.IO clients on the same board
+- **Operations executed**: `100` concurrent mutations (`50` card creates + `50` concurrent moves across lists)
+- **Elapsed time**: `2,692 ms` (including `1,200 ms` frame settle window)
+- **Final DB card count**: `50`
+- **Clients matching canonical DB state**: **`50 / 50` (100% convergence)**
+
+---
+
+## Setup & Running Locally
+
+1. **Install dependencies**:
    ```bash
    npm run install:all
    ```
-2. Start MongoDB locally or configure `MONGODB_URI` in `server/.env`.
-3. Run backend & frontend in separate terminals:
+2. **Configure environment variables**:
+   Copy `.env.example` to `server/.env` and set `MONGODB_URI` and `JWT_SECRET`.
+3. **Start backend & frontend**:
    ```bash
    npm run dev:server
    npm run dev:client
@@ -91,9 +64,20 @@ Copy `.env.example` to `server/.env` (and `client/.env` if overriding Vite proxy
   ```bash
   npm run test:client
   ```
-- **Linting & Production Build**:
+- **50-User Load Test**:
+  ```powershell
+  $env:NODE_ENV='test'; npm --prefix server run load-test
+  ```
+- **Lint & Production Build**:
   ```bash
   npm run lint
   npm run build
   ```
-# NexusBoard
+
+---
+
+## Assumptions & Known Limitations
+
+- **Per-Board Move Lock Scope**: `withBoardLock` serializes concurrent moves within a single Node.js process. For horizontal multi-instance scaling, pairing Socket.IO with `@socket.io/redis-adapter` and a Redis distributed lock is recommended.
+- **Email Delivery**: `forgot-password` generates a SHA-256 hashed 30-minute reset token; in non-production environments the raw token is returned in the response for local testing rather than sent via SMTP.
+- **JavaScript Stack**: Implemented in modern ES Module JavaScript per workspace configuration.

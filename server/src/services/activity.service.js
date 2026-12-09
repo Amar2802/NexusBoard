@@ -10,6 +10,7 @@ export async function recordActivity({
   resourceId,
   summary,
   metadata = {},
+  undoData = null,
 }) {
   return Activity.create({
     workspace,
@@ -21,6 +22,7 @@ export async function recordActivity({
     resourceId,
     summary,
     metadata,
+    undoData,
   });
 }
 
@@ -51,4 +53,12 @@ export async function listWorkspaceActivities(workspaceId, { page = 1, limit = 2
       totalPages: Math.ceil(total / limit) || 1,
     },
   };
+}
+
+export async function listTaskActivities(taskId) {
+  return Activity.find({ task: taskId })
+    .sort({ createdAt: -1 })
+    .limit(50)
+    .populate('actor', 'name email avatarColor')
+    .lean();
 }

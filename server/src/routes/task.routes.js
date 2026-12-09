@@ -22,7 +22,7 @@ router.get('/my', validate(taskFilterQuerySchema, 'query'), taskController.listM
 router.get(
   '/board/:boardId',
   validate(boardTasksParamSchema, 'params'),
-  requireBoardAccess('member'),
+  requireBoardAccess('viewer'),
   validate(taskFilterQuerySchema, 'query'),
   taskController.listByBoard
 );
@@ -48,6 +48,18 @@ router.patch(
   validate(taskIdParamSchema, 'params'),
   validate(moveTaskSchema),
   taskController.moveTask
+);
+
+router.patch(
+  '/:taskId/archive',
+  validate(taskIdParamSchema, 'params'),
+  taskController.archiveTask
+);
+
+router.patch(
+  '/:taskId/restore',
+  validate(taskIdParamSchema, 'params'),
+  taskController.restoreTask
 );
 
 router.delete('/:taskId', validate(taskIdParamSchema, 'params'), taskController.deleteTask);

@@ -10,24 +10,43 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
-import { Plus, Search, Wifi, WifiOff, Edit3, Trash2 } from 'lucide-react';
+import {
+  Plus,
+  Search,
+  Wifi,
+  WifiOff,
+  Edit3,
+  Trash2,
+  Undo2,
+  Archive,
+  ArchiveRestore,
+  RefreshCw,
+} from 'lucide-react';
 import api, { getApiErrorMessage } from '../services/api';
+import { enqueueOfflineMutation, flushOfflineQueue } from '../services/offlineQueue';
 import { useToast } from '../context/ToastContext';
 import { getSocket, isDuplicateEvent } from '../socket/socketClient';
 import { KanbanColumn } from '../components/board/KanbanColumn';
 import { TaskCard } from '../components/tasks/TaskCard';
 import { TaskModal } from '../components/tasks/TaskModal';
-import { RaisedCard } from '../components/common/Card';
+import { RaisedCard, InsetCard } from '../components/common/Card';
 import { Button, IconButton } from '../components/common/Button';
 import { Select, Input, Textarea } from '../components/common/FormControls';
 import { Avatar, Skeleton, Tooltip } from '../components/common/Feedback';
 import { Modal } from '../components/common/Modal';
 
 const DEFAULT_COLUMNS = [
-  { id: 'todo', title: 'To Do' },
-  { id: 'in_progress', title: 'In Progress' },
-  { id: 'done', title: 'Done' },
+  { id: 'todo', title: 'To Do', position: 1000, archived: false },
+  { id: 'in_progress', title: 'In Progress', position: 2000, archived: false },
+  { id: 'done', title: 'Done', position: 3000, archived: false },
 ];
+
+const CONNECTION_BADGES = {
+  online: { label: 'Online', cls: 'bg-success/15 text-success', Icon: Wifi },
+  reconnecting: { label: 'Reconnecting', cls: 'bg-warning/15 text-warning', Icon: RefreshCw },
+  syncing: { label: 'Syncing', cls: 'bg-accent-secondary/15 text-accent-secondary', Icon: RefreshCw },
+  offline: { label: 'Offline', cls: 'bg-danger/15 text-danger', Icon: WifiOff },
+};
 
 export default function BoardPage() {
   const { boardId } = useParams();
@@ -38,15 +57,19 @@ export default function BoardPage() {
   const [members, setMembers] = useState([]);
   const [role, setRole] = useState('member');
   const [tasks, setTasks] = useState([]);
+  const [archivedTasks, setArchivedTasks] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [socketConnected, setSocketConnected] = useState(false);
+  const [connStatus, setConnStatus] = useState(() =>
+    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'reconnecting'
+  );
   const [onlineUsers, setOnlineUsers] = useState([]);
   const [typingByTask, setTypingByTask] = useState({});
+  const [editingByTask, setEditingByTask] = useState({});
 
   const [search, setSearch] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
   const [filterPriority, setFilterPriority] = useState('');
   const [filterAssignee, setFilterAssignee] = useState('');
+  const [filterLabel, setFilterLabel] = useState('');
   const [filterDue, setFilterDue] = useState('');
 
   const [taskModalOpen, setTaskModalOpen] = useState(false);
@@ -58,6 +81,14 @@ export default function BoardPage() {
   const [renameModalOpen, setRenameModalOpen] = useState(false);
   const [boardTitle, setBoardTitle] = useState('');
   const [boardDesc, setBoardDesc] = useState('');
+
+  const [listModalOpen, setListModalOpen] = useState(false);
+  const [editingList, setEditingList] = useState(null);
+  const [listTitle, setListTitle] = useState('');
+
+  const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+
+  const canEdit = role !== 'viewer';
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -78,8 +109,12 @@ export default function BoardPage() {
       setRole(boardRes.data.data.role);
       setTasks(tasksRes.data.data.tasks || []);
     } catch (err) {
-      addToast({ title: 'Could not load board', message: getApiErrorMessage(err), type: 'error' });
-      navigate('/workspaces');
+      if (err.response) {
+        addToast({ title: 'Could not load board', message: getApiErrorMessage(err), type: 'error' });
+        navigate('/workspaces');
+      } else {
+        setConnStatus('offline');
+      }
     } finally {
       setLoading(false);
     }
@@ -89,14 +124,45 @@ export default function BoardPage() {
     fetchBoardAndTasks();
   }, [fetchBoardAndTasks]);
 
+  const syncOfflineChanges = useCallback(async () => {
+    setConnStatus('syncing');
+    const { synced, conflicts } = await flushOfflineQueue(boardId);
+    if (synced > 0) {
+      addToast({ title: `Synced ${synced} offline change${synced > 1 ? 's' : ''}`, type: 'success' });
+    }
+    if (conflicts > 0) {
+      addToast({
+        title: 'Offline conflict resolved',
+        message: `${conflicts} offline edit(s) conflicted with teammate updates and were synced to the latest server state.`,
+        type: 'warning',
+      });
+    }
+    await fetchBoardAndTasks();
+    setConnStatus('online');
+  }, [boardId, addToast, fetchBoardAndTasks]);
+
+  useEffect(() => {
+    const onOnline = () => syncOfflineChanges();
+    const onOffline = () => setConnStatus('offline');
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [syncOfflineChanges]);
+
   useEffect(() => {
     const socket = getSocket();
     if (!socket || !boardId) return;
 
     const joinRoom = () => {
       socket.emit('board:join', boardId, (ack) => {
-        setSocketConnected(Boolean(ack?.ok));
-        if (ack?.users) setOnlineUsers(ack.users);
+        if (ack?.ok) {
+          setConnStatus('online');
+          if (ack.users) setOnlineUsers(ack.users);
+          if (ack.role) setRole(ack.role);
+        }
       });
     };
 
@@ -105,10 +171,9 @@ export default function BoardPage() {
     }
 
     const onConnect = () => {
-      joinRoom();
-      fetchBoardAndTasks();
+      syncOfflineChanges().then(joinRoom);
     };
-    const onDisconnect = () => setSocketConnected(false);
+    const onDisconnect = () => setConnStatus(navigator.onLine ? 'reconnecting' : 'offline');
 
     const onTaskCreated = (payload) => {
       if (isDuplicateEvent(payload.eventId)) return;
@@ -120,9 +185,16 @@ export default function BoardPage() {
 
     const onTaskUpdated = (payload) => {
       if (isDuplicateEvent(payload.eventId)) return;
-      setTasks((prev) =>
-        prev.map((t) => (t._id === payload.task._id ? payload.task : t))
-      );
+      if (payload.task.archived) {
+        setTasks((prev) => prev.filter((t) => t._id !== payload.task._id));
+      } else {
+        setTasks((prev) => {
+          const exists = prev.some((t) => t._id === payload.task._id);
+          return exists
+            ? prev.map((t) => (t._id === payload.task._id ? payload.task : t))
+            : [...prev, payload.task];
+        });
+      }
     };
 
     const onTaskMoved = (payload) => {
@@ -170,6 +242,13 @@ export default function BoardPage() {
       navigate('/workspaces');
     };
 
+    const onAccessRevoked = (payload) => {
+      if (!board?.workspace || payload.workspaceId === board.workspace.toString()) {
+        addToast({ title: 'Your access to this workspace was revoked', type: 'error' });
+        navigate('/workspaces');
+      }
+    };
+
     const onBoardPresence = (payload) => {
       if (payload.boardId === boardId) {
         setOnlineUsers(payload.users || []);
@@ -187,6 +266,17 @@ export default function BoardPage() {
       });
     };
 
+    const onTaskEditing = (payload) => {
+      setEditingByTask((prev) => {
+        const current = prev[payload.taskId] || [];
+        const filtered = current.filter((u) => u._id !== payload.user._id);
+        return {
+          ...prev,
+          [payload.taskId]: payload.isEditing ? [...filtered, payload.user] : filtered,
+        };
+      });
+    };
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('task:created', onTaskCreated);
@@ -196,8 +286,10 @@ export default function BoardPage() {
     socket.on('task:commented', onTaskCommented);
     socket.on('board:updated', onBoardUpdated);
     socket.on('board:deleted', onBoardDeleted);
+    socket.on('workspace:access_revoked', onAccessRevoked);
     socket.on('board:presence', onBoardPresence);
     socket.on('task:typing', onTaskTyping);
+    socket.on('task:editing', onTaskEditing);
 
     return () => {
       socket.emit('board:leave', boardId);
@@ -210,20 +302,45 @@ export default function BoardPage() {
       socket.off('task:commented', onTaskCommented);
       socket.off('board:updated', onBoardUpdated);
       socket.off('board:deleted', onBoardDeleted);
+      socket.off('workspace:access_revoked', onAccessRevoked);
       socket.off('board:presence', onBoardPresence);
       socket.off('task:typing', onTaskTyping);
+      socket.off('task:editing', onTaskEditing);
     };
-  }, [boardId, fetchBoardAndTasks, addToast, navigate]);
+  }, [boardId, board?.workspace, syncOfflineChanges, addToast, navigate]);
+
+  const allLabels = useMemo(() => {
+    const set = new Set();
+    tasks.forEach((t) => (t.labels || []).forEach((l) => set.add(l)));
+    return Array.from(set);
+  }, [tasks]);
+
+  const activeColumns = useMemo(() => {
+    const cols = board?.columns?.length ? board.columns : DEFAULT_COLUMNS;
+    return cols.filter((c) => !c.archived).sort((a, b) => (a.position || 0) - (b.position || 0));
+  }, [board]);
+
+  const archivedColumns = useMemo(() => {
+    const cols = board?.columns || [];
+    return cols.filter((c) => c.archived);
+  }, [board]);
 
   const filteredTasks = useMemo(() => {
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const endOfWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 
     return tasks.filter((t) => {
-      if (search && !t.title.toLowerCase().includes(search.toLowerCase())) return false;
-      if (filterStatus && t.status !== filterStatus) return false;
+      if (t.archived) return false;
+      if (search) {
+        const q = search.toLowerCase();
+        const matchTitle = t.title.toLowerCase().includes(q);
+        const matchDesc = (t.description || '').toLowerCase().includes(q);
+        if (!matchTitle && !matchDesc) return false;
+      }
       if (filterPriority && t.priority !== filterPriority) return false;
+      if (filterLabel && !(t.labels || []).includes(filterLabel)) return false;
       if (filterAssignee) {
         const assigneeId = t.assignee?._id || t.assignee || '';
         if (filterAssignee === 'unassigned' && assigneeId) return false;
@@ -235,33 +352,44 @@ export default function BoardPage() {
         if (!t.dueDate || new Date(t.dueDate) < startOfDay || new Date(t.dueDate) > endOfDay) {
           return false;
         }
+      } else if (filterDue === 'this_week') {
+        if (!t.dueDate || new Date(t.dueDate) < startOfDay || new Date(t.dueDate) > endOfWeek) {
+          return false;
+        }
       } else if (filterDue === 'upcoming') {
         if (!t.dueDate || new Date(t.dueDate) <= endOfDay) return false;
+      } else if (filterDue === 'none') {
+        if (t.dueDate) return false;
       }
       return true;
     });
-  }, [tasks, search, filterStatus, filterPriority, filterAssignee, filterDue]);
+  }, [tasks, search, filterPriority, filterAssignee, filterLabel, filterDue]);
 
   const tasksByColumn = useMemo(() => {
-    const map = { todo: [], in_progress: [], done: [] };
+    const map = {};
+    for (const col of activeColumns) {
+      map[col.id] = [];
+    }
     for (const t of filteredTasks) {
       if (map[t.status]) {
         map[t.status].push(t);
       }
     }
-    for (const col of Object.keys(map)) {
-      map[col].sort((a, b) => a.position - b.position);
+    for (const colId of Object.keys(map)) {
+      map[colId].sort((a, b) => a.position - b.position);
     }
     return map;
-  }, [filteredTasks]);
+  }, [filteredTasks, activeColumns]);
 
   const handleDragStart = (event) => {
+    if (!canEdit) return;
     const dragged = tasks.find((t) => t._id === event.active.id);
     setActiveTask(dragged || null);
   };
 
   const handleDragEnd = async (event) => {
     setActiveTask(null);
+    if (!canEdit) return;
     const { active, over } = event;
     if (!over) return;
 
@@ -274,10 +402,10 @@ export default function BoardPage() {
 
     if (overData?.type === 'Column') {
       targetStatus = overData.columnId;
-      targetIndex = tasksByColumn[targetStatus].length;
+      targetIndex = (tasksByColumn[targetStatus] || []).length;
     } else if (overData?.type === 'Task') {
       targetStatus = overData.task.status;
-      const colTasks = tasksByColumn[targetStatus].filter((t) => t._id !== draggedTask._id);
+      const colTasks = (tasksByColumn[targetStatus] || []).filter((t) => t._id !== draggedTask._id);
       const overIdx = colTasks.findIndex((t) => t._id === over.id);
       targetIndex = overIdx >= 0 ? overIdx : colTasks.length;
     } else {
@@ -302,6 +430,7 @@ export default function BoardPage() {
       const res = await api.patch(`/tasks/${draggedTask._id}/move`, {
         status: targetStatus,
         position: targetIndex,
+        expectedVersion: draggedTask.version,
       });
       const { task: committed, columnPositions } = res.data.data;
       const posMap = new Map(columnPositions.map((p) => [p._id, p.position]));
@@ -313,9 +442,84 @@ export default function BoardPage() {
         })
       );
     } catch (err) {
+      if (!err.response) {
+        enqueueOfflineMutation(boardId, {
+          method: 'patch',
+          url: `/tasks/${draggedTask._id}/move`,
+          data: { status: targetStatus, position: targetIndex, expectedVersion: draggedTask.version },
+        });
+        setConnStatus('offline');
+        addToast({ title: 'Saved offline — will sync when reconnected', type: 'info' });
+        return;
+      }
       setTasks(previousTasks);
       addToast({ title: 'Move failed', message: getApiErrorMessage(err), type: 'error' });
       fetchBoardAndTasks();
+    }
+  };
+
+  const handleSaveList = async (e) => {
+    e.preventDefault();
+    if (!listTitle.trim()) return;
+    try {
+      const res = editingList
+        ? await api.patch(`/boards/${boardId}/lists/${editingList.id}`, { title: listTitle.trim() })
+        : await api.post(`/boards/${boardId}/lists`, { title: listTitle.trim() });
+      setBoard(res.data.data.board);
+      setListModalOpen(false);
+      setEditingList(null);
+      setListTitle('');
+      addToast({ title: editingList ? 'List renamed' : 'List added', type: 'success' });
+    } catch (err) {
+      addToast({ title: 'List action failed', message: getApiErrorMessage(err), type: 'error' });
+    }
+  };
+
+  const handleMoveList = async (listId, direction) => {
+    const ids = activeColumns.map((c) => c.id);
+    const idx = ids.indexOf(listId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= ids.length) return;
+    [ids[idx], ids[targetIdx]] = [ids[targetIdx], ids[idx]];
+    try {
+      const res = await api.patch(`/boards/${boardId}/lists/reorder`, { listIds: ids });
+      setBoard(res.data.data.board);
+    } catch (err) {
+      addToast({ title: 'Reorder failed', message: getApiErrorMessage(err), type: 'error' });
+    }
+  };
+
+  const handleArchiveList = async (listId) => {
+    try {
+      const res = await api.patch(`/boards/${boardId}/lists/${listId}/archive`);
+      setBoard(res.data.data.board);
+      addToast({ title: 'List archived', type: 'info' });
+    } catch (err) {
+      addToast({ title: 'Archive failed', message: getApiErrorMessage(err), type: 'error' });
+    }
+  };
+
+  const handleOpenArchiveModal = async () => {
+    setArchiveModalOpen(true);
+    try {
+      const res = await api.get(`/tasks/board/${boardId}?includeArchived=true`);
+      setArchivedTasks((res.data.data.tasks || []).filter((t) => t.archived));
+    } catch {
+      setArchivedTasks([]);
+    }
+  };
+
+  const handleUndo = async () => {
+    try {
+      const res = await api.post(`/boards/${boardId}/undo`);
+      const restored = res.data.data.task;
+      setTasks((prev) => {
+        const exists = prev.some((t) => t._id === restored._id);
+        return exists ? prev.map((t) => (t._id === restored._id ? restored : t)) : [...prev, restored];
+      });
+      addToast({ title: 'Last action undone', type: 'success' });
+    } catch (err) {
+      addToast({ title: 'Cannot undo', message: getApiErrorMessage(err), type: 'warning' });
     }
   };
 
@@ -358,8 +562,9 @@ export default function BoardPage() {
     );
   }
 
-  const columns = board?.columns?.length ? board.columns : DEFAULT_COLUMNS;
   const canDeleteBoard = role === 'owner' || role === 'admin';
+  const badge = CONNECTION_BADGES[connStatus] || CONNECTION_BADGES.reconnecting;
+  const BadgeIcon = badge.Icon;
 
   return (
     <div className="space-y-5">
@@ -367,16 +572,15 @@ export default function BoardPage() {
         <div className="min-w-0">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl font-bold text-text-primary truncate">{board?.title}</h1>
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-semibold ${
-                socketConnected
-                  ? 'bg-success/15 text-success'
-                  : 'bg-warning/15 text-warning'
-              }`}
-            >
-              {socketConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-              {socketConnected ? 'Live' : 'Connecting'}
+            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-semibold ${badge.cls}`}>
+              <BadgeIcon className={`w-3 h-3 ${connStatus === 'syncing' || connStatus === 'reconnecting' ? 'animate-spin' : ''}`} />
+              {badge.label}
             </span>
+            {role === 'viewer' && (
+              <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-text-secondary/15 text-text-secondary">
+                Viewer (Read-only)
+              </span>
+            )}
           </div>
           {board?.description && (
             <p className="text-xs text-text-secondary mt-0.5 truncate">{board.description}</p>
@@ -400,24 +604,51 @@ export default function BoardPage() {
               )}
             </div>
           )}
-          <IconButton label="Rename board" onClick={() => setRenameModalOpen(true)}>
-            <Edit3 className="w-4 h-4" />
-          </IconButton>
+
+          {canEdit && (
+            <>
+              <IconButton label="Undo last action" onClick={handleUndo}>
+                <Undo2 className="w-4 h-4" />
+              </IconButton>
+              <IconButton label="Archived items" onClick={handleOpenArchiveModal}>
+                <Archive className="w-4 h-4" />
+              </IconButton>
+              <IconButton label="Rename board" onClick={() => setRenameModalOpen(true)}>
+                <Edit3 className="w-4 h-4" />
+              </IconButton>
+            </>
+          )}
           {canDeleteBoard && (
             <IconButton label="Delete board" onClick={handleDeleteBoard} className="text-danger">
               <Trash2 className="w-4 h-4" />
             </IconButton>
           )}
-          <Button
-            onClick={() => {
-              setSelectedTask(null);
-              setDefaultStatus('todo');
-              setTaskModalOpen(true);
-            }}
-          >
-            <Plus className="w-4 h-4" />
-            New Task
-          </Button>
+          {canEdit && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setEditingList(null);
+                  setListTitle('');
+                  setListModalOpen(true);
+                }}
+              >
+                <Plus className="w-4 h-4" />
+                Add List
+              </Button>
+              <Button
+                onClick={() => {
+                  setSelectedTask(null);
+                  setDefaultStatus(activeColumns[0]?.id || 'todo');
+                  setTaskModalOpen(true);
+                }}
+              >
+                <Plus className="w-4 h-4" />
+                New Task
+              </Button>
+            </>
+          )}
         </div>
       </RaisedCard>
 
@@ -435,18 +666,6 @@ export default function BoardPage() {
         </div>
 
         <Select
-          aria-label="Filter by status"
-          value={filterStatus}
-          onChange={(e) => setFilterStatus(e.target.value)}
-          options={[
-            { value: '', label: 'All Statuses' },
-            { value: 'todo', label: 'To Do' },
-            { value: 'in_progress', label: 'In Progress' },
-            { value: 'done', label: 'Done' },
-          ]}
-        />
-
-        <Select
           aria-label="Filter by priority"
           value={filterPriority}
           onChange={(e) => setFilterPriority(e.target.value)}
@@ -457,6 +676,19 @@ export default function BoardPage() {
             { value: 'low', label: 'Low Priority' },
           ]}
         />
+
+        <Select
+          aria-label="Filter by label"
+          value={filterLabel}
+          onChange={(e) => setFilterLabel(e.target.value)}
+        >
+          <option value="">All Labels</option>
+          {allLabels.map((lbl) => (
+            <option key={lbl} value={lbl}>
+              {lbl}
+            </option>
+          ))}
+        </Select>
 
         <Select
           aria-label="Filter by assignee"
@@ -484,7 +716,9 @@ export default function BoardPage() {
             { value: '', label: 'Any Due Date' },
             { value: 'overdue', label: 'Overdue' },
             { value: 'today', label: 'Due Today' },
+            { value: 'this_week', label: 'Due This Week' },
             { value: 'upcoming', label: 'Upcoming' },
+            { value: 'none', label: 'No Due Date' },
           ]}
         />
       </div>
@@ -496,11 +730,22 @@ export default function BoardPage() {
         onDragEnd={handleDragEnd}
       >
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start">
-          {columns.map((col) => (
+          {activeColumns.map((col, idx) => (
             <KanbanColumn
               key={col.id}
               column={col}
               tasks={tasksByColumn[col.id] || []}
+              canEdit={canEdit}
+              isFirst={idx === 0}
+              isLast={idx === activeColumns.length - 1}
+              editingByTask={editingByTask}
+              onRenameList={(c) => {
+                setEditingList(c);
+                setListTitle(c.title);
+                setListModalOpen(true);
+              }}
+              onArchiveList={handleArchiveList}
+              onMoveList={handleMoveList}
               onAddTask={(colId) => {
                 setSelectedTask(null);
                 setDefaultStatus(colId);
@@ -524,12 +769,24 @@ export default function BoardPage() {
         onClose={() => setTaskModalOpen(false)}
         boardId={boardId}
         members={members}
+        columns={activeColumns}
         initialTask={selectedTask}
         defaultStatus={defaultStatus}
+        readOnly={!canEdit}
         incomingComment={incomingComment}
         typingUsers={selectedTask ? typingByTask[selectedTask._id] || [] : []}
+        editingUsers={selectedTask ? editingByTask[selectedTask._id] || [] : []}
+        onOfflineQueued={({ method, url, data, optimisticTask }) => {
+          enqueueOfflineMutation(boardId, { method, url, data });
+          setConnStatus('offline');
+          if (optimisticTask) {
+            setTasks((prev) => prev.map((t) => (t._id === optimisticTask._id ? optimisticTask : t)));
+          }
+          addToast({ title: 'Saved offline — will sync when reconnected', type: 'info' });
+        }}
         onSaved={(saved, wasEdit) => {
           setTasks((prev) => {
+            if (saved.archived) return prev.filter((t) => t._id !== saved._id);
             if (wasEdit) return prev.map((t) => (t._id === saved._id ? saved : t));
             if (prev.some((t) => t._id === saved._id)) return prev;
             return [...prev, saved];
@@ -564,6 +821,93 @@ export default function BoardPage() {
             <Button type="submit">Save Changes</Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={listModalOpen}
+        onClose={() => setListModalOpen(false)}
+        title={editingList ? 'Rename List' : 'Add List'}
+      >
+        <form onSubmit={handleSaveList} className="space-y-4">
+          <Input
+            label="List Title"
+            placeholder="e.g. In Review"
+            value={listTitle}
+            onChange={(e) => setListTitle(e.target.value)}
+            required
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setListModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit">{editingList ? 'Save' : 'Create List'}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        isOpen={archiveModalOpen}
+        onClose={() => setArchiveModalOpen(false)}
+        title="Archived Lists & Cards"
+      >
+        <div className="space-y-4">
+          <div>
+            <h3 className="text-xs font-bold uppercase text-text-secondary mb-2">
+              Archived Lists ({archivedColumns.length})
+            </h3>
+            {archivedColumns.length === 0 ? (
+              <p className="text-xs text-text-secondary">No archived lists</p>
+            ) : (
+              <div className="space-y-2">
+                {archivedColumns.map((c) => (
+                  <InsetCard key={c.id} className="p-2.5 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-text-primary">{c.title}</span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={async () => {
+                        const res = await api.patch(`/boards/${boardId}/lists/${c.id}/restore`);
+                        setBoard(res.data.data.board);
+                        addToast({ title: 'List restored', type: 'success' });
+                      }}
+                    >
+                      <ArchiveRestore className="w-3.5 h-3.5" /> Restore
+                    </Button>
+                  </InsetCard>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <h3 className="text-xs font-bold uppercase text-text-secondary mb-2">
+              Archived Cards ({archivedTasks.length})
+            </h3>
+            {archivedTasks.length === 0 ? (
+              <p className="text-xs text-text-secondary">No archived cards</p>
+            ) : (
+              <div className="space-y-2">
+                {archivedTasks.map((t) => (
+                  <InsetCard key={t._id} className="p-2.5 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-text-primary truncate">{t.title}</span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={async () => {
+                        const res = await api.patch(`/tasks/${t._id}/restore`);
+                        setArchivedTasks((prev) => prev.filter((item) => item._id !== t._id));
+                        setTasks((prev) => [...prev, res.data.data.task]);
+                        addToast({ title: 'Card restored', type: 'success' });
+                      }}
+                    >
+                      <ArchiveRestore className="w-3.5 h-3.5" /> Restore
+                    </Button>
+                  </InsetCard>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </Modal>
     </div>
   );

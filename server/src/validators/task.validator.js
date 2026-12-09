@@ -20,7 +20,7 @@ export const createTaskSchema = z.object({
     .max(5000, 'Description cannot exceed 5000 characters')
     .optional()
     .default(''),
-  status: z.enum(['todo', 'in_progress', 'done']).optional().default('todo'),
+  status: z.string().trim().min(1).max(60).optional().default('todo'),
   priority: z.enum(['low', 'medium', 'high']).optional().default('medium'),
   assignee: objectIdSchema.nullable().optional().default(null),
   dueDate: z.string().datetime({ offset: true }).or(z.string().date()).nullable().optional(),
@@ -40,7 +40,7 @@ export const updateTaskSchema = z.object({
     .max(200, 'Task title cannot exceed 200 characters')
     .optional(),
   description: z.string().trim().max(5000, 'Description cannot exceed 5000 characters').optional(),
-  status: z.enum(['todo', 'in_progress', 'done']).optional(),
+  status: z.string().trim().min(1).max(60).optional(),
   priority: z.enum(['low', 'medium', 'high']).optional(),
   assignee: objectIdSchema.nullable().optional(),
   dueDate: z.string().datetime({ offset: true }).or(z.string().date()).nullable().optional(),
@@ -53,17 +53,19 @@ export const updateTaskSchema = z.object({
 });
 
 export const moveTaskSchema = z.object({
-  status: z.enum(['todo', 'in_progress', 'done']),
+  status: z.string().trim().min(1).max(60),
   position: z.number().int().min(0),
   expectedVersion: z.number().int().positive().optional(),
 });
 
 export const taskFilterQuerySchema = z.object({
   search: z.string().trim().max(100).optional(),
-  status: z.enum(['todo', 'in_progress', 'done']).optional(),
+  status: z.string().trim().max(60).optional(),
   priority: z.enum(['low', 'medium', 'high']).optional(),
   assignee: z.string().trim().optional(),
-  dueFilter: z.enum(['overdue', 'today', 'upcoming', 'none']).optional(),
+  label: z.string().trim().max(30).optional(),
+  dueFilter: z.enum(['overdue', 'today', 'this_week', 'upcoming', 'none']).optional(),
+  includeArchived: z.enum(['true', 'false']).optional(),
 });
 
 export const createCommentSchema = z.object({

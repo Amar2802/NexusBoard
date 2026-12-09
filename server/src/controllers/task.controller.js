@@ -42,6 +42,22 @@ export const moveTask = asyncHandler(async (req, res) => {
   });
 });
 
+export const archiveTask = asyncHandler(async (req, res) => {
+  const task = await taskService.archiveTask(req.params.taskId, req.user._id, true);
+  return sendSuccess(res, {
+    message: 'Task archived successfully',
+    data: { task },
+  });
+});
+
+export const restoreTask = asyncHandler(async (req, res) => {
+  const task = await taskService.archiveTask(req.params.taskId, req.user._id, false);
+  return sendSuccess(res, {
+    message: 'Task restored successfully',
+    data: { task },
+  });
+});
+
 export const deleteTask = asyncHandler(async (req, res) => {
   await taskService.deleteTask(req.params.taskId, req.user._id);
   return sendSuccess(res, {

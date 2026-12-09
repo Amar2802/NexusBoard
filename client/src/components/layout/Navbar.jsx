@@ -1,6 +1,8 @@
-import { Menu, Moon, Sun, Bell, LogOut, Settings, Search } from 'lucide-react';
-import { useState } from 'react';
+import { Menu, Moon, Sun, Bell, LogOut, Settings, Search, Check } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import api from '../../services/api';
+import { getSocket } from '../../socket/socketClient';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { Avatar, Dropdown } from '../common/Feedback';
@@ -19,12 +21,47 @@ function getBreadcrumbs(pathname) {
   });
 }
 
-export function Navbar({ onOpenMobile, recentActivityCount = 0 }) {
+export function Navbar({ onOpenMobile }) {
   const { theme, toggleTheme } = useTheme();
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
+  const [notifications, setNotifications] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get('/notifications')
+      .then((res) => {
+        if (active) setNotifications(res.data.data.notifications || []);
+      })
+      .catch(() => {});
+
+    const socket = getSocket();
+    const onNewNotification = (payload) => {
+      if (payload?.notification) {
+        setNotifications((prev) => [payload.notification, ...prev.slice(0, 39)]);
+      }
+    };
+    socket?.on('notification:new', onNewNotification);
+    return () => {
+      active = false;
+      socket?.off('notification:new', onNewNotification);
+    };
+  }, []);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const markRead = async (id) => {
+    setNotifications((prev) => prev.map((n) => (n._id === id ? { ...n, read: true } : n)));
+    await api.patch(`/notifications/${id}/read`).catch(() => {});
+  };
+
+  const markAllRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    await api.patch('/notifications/read-all').catch(() => {});
+  };
 
   const breadcrumbs = getBreadcrumbs(location.pathname);
 
@@ -92,16 +129,58 @@ export function Navbar({ onOpenMobile, recentActivityCount = 0 }) {
           </kbd>
         </button>
 
-        <IconButton
-          label="Recent activity"
-          onClick={() => navigate('/dashboard')}
-          className="relative"
+        <Dropdown
+          trigger={
+            <IconButton label="Notifications" className="relative">
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </IconButton>
+          }
         >
-          <Bell className="w-4 h-4" />
-          {recentActivityCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent" />
-          )}
-        </IconButton>
+          <div className="w-72 max-h-80 overflow-y-auto p-1">
+            <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-border mb-1">
+              <span className="text-xs font-bold text-text-primary">Notifications</span>
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    markAllRead();
+                  }}
+                  className="text-[11px] text-accent font-medium inline-flex items-center gap-1 hover:underline"
+                >
+                  <Check className="w-3 h-3" /> Mark all read
+                </button>
+              )}
+            </div>
+            {notifications.length === 0 ? (
+              <p className="text-xs text-text-secondary text-center py-4">No notifications yet</p>
+            ) : (
+              notifications.slice(0, 12).map((n) => (
+                <button
+                  key={n._id}
+                  type="button"
+                  onClick={() => {
+                    markRead(n._id);
+                    if (n.board) navigate(`/boards/${n.board}`);
+                  }}
+                  className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors hover:bg-bg-secondary ${
+                    n.read ? 'text-text-secondary' : 'text-text-primary font-semibold bg-accent/5'
+                  }`}
+                >
+                  <p className="leading-snug">{n.message}</p>
+                  <span className="text-[10px] text-text-secondary">
+                    {new Date(n.createdAt).toLocaleString()}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </Dropdown>
 
         <IconButton
           label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}

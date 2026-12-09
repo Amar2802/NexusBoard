@@ -5,12 +5,13 @@ import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 const ROLE_RANK = {
-  member: 1,
-  admin: 2,
-  owner: 3,
+  viewer: 1,
+  member: 2,
+  admin: 3,
+  owner: 4,
 };
 
-export function hasRequiredRole(userRole, minRole = 'member') {
+export function hasRequiredRole(userRole, minRole = 'viewer') {
   if (!userRole) return false;
   return (ROLE_RANK[userRole] || 0) >= (ROLE_RANK[minRole] || 0);
 }

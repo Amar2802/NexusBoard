@@ -79,6 +79,30 @@ export const removeMember = asyncHandler(async (req, res) => {
   });
 });
 
+export const createInvite = asyncHandler(async (req, res) => {
+  const invite = await workspaceService.createWorkspaceInvite(
+    req.workspace,
+    req.user._id,
+    req.body
+  );
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: 'Invite link created',
+    data: { invite },
+  });
+});
+
+export const acceptInvite = asyncHandler(async (req, res) => {
+  const workspace = await workspaceService.acceptWorkspaceInvite(
+    req.params.token,
+    req.user._id
+  );
+  return sendSuccess(res, {
+    message: 'Joined workspace successfully',
+    data: { workspace },
+  });
+});
+
 export const getActivities = asyncHandler(async (req, res) => {
   const { page, limit } = req.query;
   const boardId = req.query.boardId || null;

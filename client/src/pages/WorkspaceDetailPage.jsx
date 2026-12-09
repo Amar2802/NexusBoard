@@ -9,6 +9,9 @@ import {
   UserPlus,
   Activity as ActivityIcon,
   ArrowRight,
+  Link2,
+  Copy,
+  ArchiveRestore,
 } from 'lucide-react';
 import api, { getApiErrorMessage } from '../services/api';
 import { useToast } from '../context/ToastContext';
@@ -40,13 +43,16 @@ export default function WorkspaceDetailPage() {
 
   const [memberEmail, setMemberEmail] = useState('');
   const [memberRole, setMemberRole] = useState('member');
+  const [inviteRole, setInviteRole] = useState('member');
+  const [inviteLink, setInviteLink] = useState('');
+  const [showArchivedBoards, setShowArchivedBoards] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const loadWorkspaceData = useCallback(async () => {
     try {
       const [wsRes, boardsRes, actRes] = await Promise.all([
         api.get(`/workspaces/${workspaceId}`),
-        api.get(`/boards/workspace/${workspaceId}`),
+        api.get(`/boards/workspace/${workspaceId}?includeArchived=${showArchivedBoards}`),
         api.get(`/workspaces/${workspaceId}/activities?limit=30`),
       ]);
       const ws = wsRes.data.data.workspace;
@@ -62,14 +68,40 @@ export default function WorkspaceDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, addToast, navigate]);
+  }, [workspaceId, showArchivedBoards, addToast, navigate]);
 
   useEffect(() => {
     loadWorkspaceData();
   }, [loadWorkspaceData]);
 
   const canManage = role === 'owner' || role === 'admin';
+  const canEdit = role !== 'viewer';
   const isOwner = role === 'owner';
+
+  const handleGenerateInvite = async () => {
+    try {
+      const res = await api.post(`/workspaces/${workspaceId}/invites`, {
+        role: inviteRole,
+        expiresInHours: 72,
+      });
+      const url = `${window.location.origin}/invite/${res.data.data.invite.token}`;
+      setInviteLink(url);
+      addToast({ title: 'Invite link generated (expires in 72h)', type: 'success' });
+    } catch (err) {
+      addToast({ title: 'Could not generate invite', message: getApiErrorMessage(err), type: 'error' });
+    }
+  };
+
+  const handleRestoreBoard = async (e, bId) => {
+    e.preventDefault();
+    try {
+      await api.patch(`/boards/${bId}/restore`);
+      addToast({ title: 'Board restored', type: 'success' });
+      loadWorkspaceData();
+    } catch (err) {
+      addToast({ title: 'Restore failed', message: getApiErrorMessage(err), type: 'error' });
+    }
+  };
 
   const handleCreateBoard = async (e) => {
     e.preventDefault();
@@ -188,10 +220,12 @@ export default function WorkspaceDetailPage() {
               <Trash2 className="w-4 h-4" />
             </IconButton>
           )}
-          <Button onClick={() => setBoardModal(true)}>
-            <Plus className="w-4 h-4" />
-            New Board
-          </Button>
+          {canEdit && (
+            <Button onClick={() => setBoardModal(true)}>
+              <Plus className="w-4 h-4" />
+              New Board
+            </Button>
+          )}
         </div>
       </RaisedCard>
 
@@ -218,28 +252,48 @@ export default function WorkspaceDetailPage() {
       </div>
 
       {tab === 'boards' && (
-        <div>
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <label className="inline-flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showArchivedBoards}
+                onChange={(e) => setShowArchivedBoards(e.target.checked)}
+                className="accent-accent rounded"
+              />
+              Show archived boards
+            </label>
+          </div>
           {boards.length === 0 ? (
             <EmptyState
               icon={LayoutGrid}
               title="No boards in this workspace"
               description="Create your first Kanban board to start tracking tasks."
               action={
-                <Button onClick={() => setBoardModal(true)}>
-                  <Plus className="w-4 h-4" />
-                  Create Board
-                </Button>
+                canEdit ? (
+                  <Button onClick={() => setBoardModal(true)}>
+                    <Plus className="w-4 h-4" />
+                    Create Board
+                  </Button>
+                ) : null
               }
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {boards.map((b) => (
                 <Link key={b._id} to={`/boards/${b._id}`}>
-                  <RaisedCard className="h-full flex flex-col justify-between gap-4 hover:border-accent/50 transition-colors">
+                  <RaisedCard className={`h-full flex flex-col justify-between gap-4 hover:border-accent/50 transition-colors ${b.archived ? 'opacity-70' : ''}`}>
                     <div>
-                      <h2 className="text-base font-semibold text-text-primary truncate">
-                        {b.title}
-                      </h2>
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-base font-semibold text-text-primary truncate">
+                          {b.title}
+                        </h2>
+                        {b.archived && (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-warning/15 text-warning">
+                            Archived
+                          </span>
+                        )}
+                      </div>
                       <p className="text-xs text-text-secondary mt-1 line-clamp-2">
                         {b.description || 'Kanban task board'}
                       </p>
@@ -248,9 +302,19 @@ export default function WorkspaceDetailPage() {
                       <span className="text-text-secondary">
                         {b.taskStats?.done || 0} / {b.taskStats?.total || 0} done
                       </span>
-                      <span className="text-accent font-medium inline-flex items-center gap-1">
-                        Open Board <ArrowRight className="w-3.5 h-3.5" />
-                      </span>
+                      {b.archived && canEdit ? (
+                        <button
+                          type="button"
+                          onClick={(e) => handleRestoreBoard(e, b._id)}
+                          className="text-accent font-medium inline-flex items-center gap-1 hover:underline"
+                        >
+                          <ArchiveRestore className="w-3.5 h-3.5" /> Restore
+                        </button>
+                      ) : (
+                        <span className="text-accent font-medium inline-flex items-center gap-1">
+                          Open Board <ArrowRight className="w-3.5 h-3.5" />
+                        </span>
+                      )}
                     </div>
                   </RaisedCard>
                 </Link>
@@ -302,34 +366,72 @@ export default function WorkspaceDetailPage() {
           </RaisedCard>
 
           {canManage && (
-            <RaisedCard className="space-y-4 h-fit">
-              <div className="flex items-center gap-2">
-                <UserPlus className="w-4 h-4 text-accent" />
-                <h2 className="text-sm font-semibold text-text-primary">Add Member</h2>
-              </div>
-              <form onSubmit={handleAddMember} className="space-y-3">
-                <Input
-                  label="User Email"
-                  type="email"
-                  required
-                  placeholder="teammate@company.com"
-                  value={memberEmail}
-                  onChange={(e) => setMemberEmail(e.target.value)}
-                />
+            <div className="space-y-4">
+              <RaisedCard className="space-y-4 h-fit">
+                <div className="flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-accent" />
+                  <h2 className="text-sm font-semibold text-text-primary">Add Member</h2>
+                </div>
+                <form onSubmit={handleAddMember} className="space-y-3">
+                  <Input
+                    label="User Email"
+                    type="email"
+                    required
+                    placeholder="teammate@company.com"
+                    value={memberEmail}
+                    onChange={(e) => setMemberEmail(e.target.value)}
+                  />
+                  <Select
+                    label="Role"
+                    value={memberRole}
+                    onChange={(e) => setMemberRole(e.target.value)}
+                    options={[
+                      { value: 'member', label: 'Member' },
+                      { value: 'viewer', label: 'Viewer (Read-only)' },
+                      { value: 'admin', label: 'Admin' },
+                    ]}
+                  />
+                  <Button type="submit" loading={submitting} className="w-full">
+                    Add to Workspace
+                  </Button>
+                </form>
+              </RaisedCard>
+
+              <RaisedCard className="space-y-3 h-fit">
+                <div className="flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-accent" />
+                  <h2 className="text-sm font-semibold text-text-primary">Expiring Invite Link</h2>
+                </div>
                 <Select
-                  label="Role"
-                  value={memberRole}
-                  onChange={(e) => setMemberRole(e.target.value)}
+                  label="Invite Role"
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value)}
                   options={[
                     { value: 'member', label: 'Member' },
+                    { value: 'viewer', label: 'Viewer (Read-only)' },
                     { value: 'admin', label: 'Admin' },
                   ]}
                 />
-                <Button type="submit" loading={submitting} className="w-full">
-                  Add to Workspace
+                <Button variant="secondary" onClick={handleGenerateInvite} className="w-full">
+                  Generate 72h Invite Link
                 </Button>
-              </form>
-            </RaisedCard>
+                {inviteLink && (
+                  <InsetCard className="p-2.5 flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-text-secondary truncate">{inviteLink}</span>
+                    <IconButton
+                      label="Copy invite link"
+                      size="sm"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(inviteLink);
+                        addToast({ title: 'Invite link copied', type: 'info' });
+                      }}
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </IconButton>
+                  </InsetCard>
+                )}
+              </RaisedCard>
+            </div>
           )}
         </div>
       )}

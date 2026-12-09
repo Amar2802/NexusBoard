@@ -1,23 +1,32 @@
 import mongoose from 'mongoose';
 
 const DEFAULT_COLUMNS = [
-  { id: 'todo', title: 'To Do' },
-  { id: 'in_progress', title: 'In Progress' },
-  { id: 'done', title: 'Done' },
+  { id: 'todo', title: 'To Do', position: 1000, archived: false },
+  { id: 'in_progress', title: 'In Progress', position: 2000, archived: false },
+  { id: 'done', title: 'Done', position: 3000, archived: false },
 ];
 
 const columnSchema = new mongoose.Schema(
   {
     id: {
       type: String,
-      enum: ['todo', 'in_progress', 'done'],
       required: true,
+      trim: true,
+      maxlength: 60,
     },
     title: {
       type: String,
       required: true,
       trim: true,
       maxlength: 60,
+    },
+    position: {
+      type: Number,
+      default: 1000,
+    },
+    archived: {
+      type: Boolean,
+      default: false,
     },
   },
   { _id: false }
@@ -50,7 +59,15 @@ const boardSchema = new mongoose.Schema(
     },
     columns: {
       type: [columnSchema],
-      default: () => DEFAULT_COLUMNS,
+      default: () => DEFAULT_COLUMNS.map((c) => ({ ...c })),
+    },
+    archived: {
+      type: Boolean,
+      default: false,
+    },
+    archivedAt: {
+      type: Date,
+      default: null,
     },
   },
   {
@@ -64,7 +81,7 @@ const boardSchema = new mongoose.Schema(
   }
 );
 
-boardSchema.index({ workspace: 1, updatedAt: -1 });
+boardSchema.index({ workspace: 1, archived: 1, updatedAt: -1 });
 
 const Board = mongoose.model('Board', boardSchema);
 export default Board;

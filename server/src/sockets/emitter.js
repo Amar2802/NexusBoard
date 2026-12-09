@@ -18,3 +18,12 @@ export function emitBoardEvent(boardId, eventName, payload) {
     ...payload,
   });
 }
+
+export function emitUserEvent(userId, eventName, payload) {
+  if (!ioInstance || !userId) return;
+  ioInstance.to(`user:${userId.toString()}`).emit(eventName, {
+    eventId: crypto.randomUUID(),
+    emittedAt: new Date().toISOString(),
+    ...payload,
+  });
+}

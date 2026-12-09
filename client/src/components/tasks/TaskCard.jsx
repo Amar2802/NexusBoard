@@ -4,7 +4,13 @@ import { Calendar, GripVertical, CheckSquare } from 'lucide-react';
 import { PriorityBadge } from '../common/Badge';
 import { Avatar } from '../common/Feedback';
 
-export function TaskCard({ task, onClick, isOverlay = false }) {
+export function TaskCard({
+  task,
+  onClick,
+  isOverlay = false,
+  disabled = false,
+  editingUsers = [],
+}) {
   const {
     attributes,
     listeners,
@@ -14,6 +20,7 @@ export function TaskCard({ task, onClick, isOverlay = false }) {
     isDragging,
   } = useSortable({
     id: task._id,
+    disabled,
     data: {
       type: 'Task',
       task,
@@ -52,16 +59,18 @@ export function TaskCard({ task, onClick, isOverlay = false }) {
             </span>
           ))}
         </div>
-        <button
-          type="button"
-          aria-label="Drag task"
-          onClick={(e) => e.stopPropagation()}
-          {...(isOverlay ? {} : attributes)}
-          {...(isOverlay ? {} : listeners)}
-          className="text-text-secondary hover:text-text-primary cursor-grab active:cursor-grabbing p-0.5 rounded"
-        >
-          <GripVertical className="w-4 h-4" />
-        </button>
+        {!disabled && (
+          <button
+            type="button"
+            aria-label="Drag task"
+            onClick={(e) => e.stopPropagation()}
+            {...(isOverlay ? {} : attributes)}
+            {...(isOverlay ? {} : listeners)}
+            className="text-text-secondary hover:text-text-primary cursor-grab active:cursor-grabbing p-0.5 rounded"
+          >
+            <GripVertical className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
       <h3 className="text-sm font-semibold text-text-primary mt-2 leading-snug line-clamp-2">
@@ -71,6 +80,12 @@ export function TaskCard({ task, onClick, isOverlay = false }) {
       {task.description && (
         <p className="text-xs text-text-secondary mt-1 line-clamp-2 leading-relaxed">
           {task.description}
+        </p>
+      )}
+
+      {editingUsers.length > 0 && (
+        <p className="text-[10px] text-accent font-medium mt-1.5 animate-pulse">
+          {editingUsers[0].name} is editing...
         </p>
       )}
 

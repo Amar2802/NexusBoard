@@ -9,6 +9,7 @@
     "dev": "node --watch src/server.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "load-test": "node scripts/load-test.js",
     "lint": "eslint src tests"
   },
   "dependencies": {
